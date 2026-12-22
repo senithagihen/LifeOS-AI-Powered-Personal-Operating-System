@@ -1,32 +1,43 @@
 import "dotenv/config";
-import cors from "cors";
-import express from "express";
-import helmet from "helmet";
-import pino from "pino";
-import { APP_NAME, HealthStatusSchema } from "@lifeos/shared";
+import { createApp } from "./app.js";
+import { getEnv } from "./config/env.js";
+import { createLogger } from "./config/logger.js";
+import { disconnectPrisma, getPrismaClient } from "./config/prisma.js";
 
-const logger = pino({ name: "lifeos-api" });
-const app = express();
+const env = getEnv();
+const logger = createLogger(env.logLevel);
 
-app.use(helmet());
-app.use(cors());
-app.use(express.json());
+// Initialize Prisma singleton so connection pool lifecycle is bound to server startup/shutdown
+getPrismaClient();
 
-app.get("/health", (_req, res) => {
-  const payload = HealthStatusSchema.parse({
-    status: "ok",
-    service: `${APP_NAME}-api`,
-    timestamp: new Date().toISOString(),
-  });
-  res.status(200).json(payload);
+const app = createApp({ env, logger });
+
+const server = app.listen(env.port, () => {
+  logger.info({ port: env.port, nodeEnv: env.nodeEnv }, "LifeOS API server listening");
 });
 
-const port = Number(process.env.PORT ?? 4000);
-
-if (process.env.NODE_ENV !== "test") {
-  app.listen(port, () => {
-    logger.info({ port }, "LifeOS API skeleton listening");
+async function shutdown(signal: string): Promise<void> {
+  logger.info({ signal }, "Shutting down LifeOS API server");
+  server.close(async (closeError) => {
+    if (closeError) {
+      logger.error({ err: closeError }, "Error closing HTTP server");
+      process.exitCode = 1;
+    }
+    try {
+      await disconnectPrisma();
+    } catch (dbError) {
+      logger.error({ err: dbError }, "Error disconnecting Prisma client");
+      process.exitCode = 1;
+    } finally {
+      process.exit();
+    }
   });
 }
 
-export { app };
+process.on("SIGINT", () => {
+  void shutdown("SIGINT");
+});
+
+process.on("SIGTERM", () => {
+  void shutdown("SIGTERM");
+});

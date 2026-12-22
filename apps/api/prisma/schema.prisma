@@ -5,3 +5,839 @@ generator client {
 datasource db {
   provider = "postgresql"
 }
+
+// ============================================================================
+// ENUMS
+// ============================================================================
+
+enum UserRole {
+  USER
+  PRO_USER
+  ADMIN
+}
+
+enum ProjectStatus {
+  PLANNING
+  ACTIVE
+  ON_HOLD
+  COMPLETED
+  ARCHIVED
+}
+
+enum ProjectMemberRole {
+  OWNER
+  EDITOR
+  VIEWER
+}
+
+enum TaskStatus {
+  TODO
+  IN_PROGRESS
+  DONE
+  CANCELLED
+}
+
+enum TaskPriority {
+  LOW
+  MEDIUM
+  HIGH
+  URGENT
+}
+
+enum GoalCategory {
+  CAREER
+  HEALTH
+  LEARNING
+  FINANCE
+  PERSONAL
+}
+
+enum GoalTimeframe {
+  QUARTERLY
+  ANNUAL
+  CUSTOM
+}
+
+enum GoalMetricType {
+  BOOLEAN
+  NUMERIC
+  PROJECT_ROLLUP
+}
+
+enum GoalConfidence {
+  ON_TRACK
+  AT_RISK
+  OFF_TRACK
+}
+
+enum GoalStatus {
+  ACTIVE
+  ACHIEVED
+  ABANDONED
+}
+
+enum HabitFrequencyType {
+  DAILY
+  SPECIFIC_DAYS
+  WEEKLY_COUNT
+}
+
+enum HabitWindow {
+  MORNING
+  AFTERNOON
+  EVENING
+  ANYTIME
+}
+
+enum CalendarEventType {
+  FOCUS
+  MEETING
+  PERSONAL
+  HABIT
+  BREAK
+}
+
+enum CalendarEventStatus {
+  SCHEDULED
+  COMPLETED
+  MISSED
+  CANCELLED
+}
+
+enum NoteLinkTargetType {
+  TASK
+  PROJECT
+  GOAL
+}
+
+enum MessageRole {
+  USER
+  ASSISTANT
+  SYSTEM
+}
+
+enum AgentRunStatus {
+  RUNNING
+  AWAITING_APPROVAL
+  COMPLETED
+  FAILED
+  CANCELLED
+}
+
+enum AgentName {
+  ORCHESTRATOR
+  TASK
+  PLANNING
+  GOAL
+  CALENDAR
+  KNOWLEDGE
+  REVIEW
+}
+
+enum AgentExecutionStatus {
+  RUNNING
+  COMPLETED
+  FAILED
+  TIMED_OUT
+}
+
+enum ApprovalTier {
+  TIER_0_READ
+  TIER_1_WRITE
+  TIER_2_SENSITIVE
+}
+
+enum ToolCallStatus {
+  PROPOSED
+  EXECUTED
+  REJECTED
+  FAILED
+  SKIPPED
+}
+
+enum ApprovalStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  EXPIRED
+  EXECUTED
+  PARTIALLY_FAILED
+}
+
+enum NotificationType {
+  TASK_DUE
+  EVENT_STARTING
+  HABIT_REMINDER
+  AI_ACTION_COMPLETED
+  WEEKLY_REVIEW_READY
+}
+
+enum DevicePlatform {
+  IOS
+  ANDROID
+}
+
+enum IntegrationProvider {
+  GOOGLE_CALENDAR
+  APPLE_CALENDAR
+  NOTION
+  GITHUB
+  SLACK
+}
+
+enum IntegrationStatus {
+  CONNECTED
+  EXPIRED
+  REVOKED
+  ERROR
+}
+
+enum AuditActorType {
+  USER
+  AI_AGENT
+  SYSTEM
+}
+
+// ============================================================================
+// IDENTITY & USER PREFERENCES
+// ============================================================================
+
+model UserProfile {
+  id                  String    @id @default(uuid()) @db.Uuid
+  clerkUserId         String    @unique @map("clerk_user_id") @db.VarChar(128)
+  email               String    @unique @db.VarChar(320)
+  displayName         String    @map("display_name") @db.VarChar(120)
+  avatarUrl           String?   @map("avatar_url") @db.Text
+  timezone            String    @default("UTC") @db.VarChar(64)
+  weekStartsOn        Int       @default(1) @map("week_starts_on") @db.SmallInt
+  workHoursStart      String    @default("09:00") @map("work_hours_start") @db.Char(5)
+  workHoursEnd        String    @default("17:30") @map("work_hours_end") @db.Char(5)
+  focusAreas          String[]  @default([]) @map("focus_areas")
+  role                UserRole  @default(USER)
+  onboardingCompleted Boolean   @default(false) @map("onboarding_completed")
+  deletedAt           DateTime? @map("deleted_at") @db.Timestamptz(6)
+  createdAt           DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt           DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  tasks                   Task[]
+  ownedProjects           Project[]               @relation("ProjectOwner")
+  projectMemberships      ProjectMember[]         @relation("MemberUser")
+  sentProjectInvites      ProjectMember[]         @relation("MemberInviter")
+  projectMilestones       ProjectMilestone[]
+  goals                   Goal[]
+  goalCheckIns            GoalCheckIn[]
+  habits                  Habit[]
+  habitLogs               HabitLog[]
+  calendarEvents          CalendarEvent[]
+  notes                   Note[]
+  noteTags                NoteTag[]
+  noteTagAssignments      NoteTagAssignment[]
+  noteLinks               NoteLink[]
+  conversations           Conversation[]
+  messages                Message[]
+  agentRuns               AgentRun[]
+  agentExecutions         AgentExecution[]
+  toolCalls               ToolCall[]
+  approvalRequests        ApprovalRequest[]
+  notifications           Notification[]
+  notificationPreferences NotificationPreference[]
+  pushDevices             PushDevice[]
+  integrationConnections  IntegrationConnection[]
+  auditLogs               AuditLog[]
+
+  @@index([deletedAt])
+  @@map("user_profiles")
+}
+
+// ============================================================================
+// GOALS, PROJECTS & TASKS
+// ============================================================================
+
+model Goal {
+  id           String         @id @default(uuid()) @db.Uuid
+  userId       String         @map("user_id") @db.Uuid
+  title        String         @db.VarChar(160)
+  motivation   String?        @db.Text
+  category     GoalCategory   @default(PERSONAL)
+  timeframe    GoalTimeframe  @default(QUARTERLY)
+  targetDate   DateTime?      @map("target_date") @db.Date
+  metricType   GoalMetricType @default(PROJECT_ROLLUP) @map("metric_type")
+  startValue   Decimal?       @map("start_value") @db.Decimal(12, 2)
+  targetValue  Decimal?       @map("target_value") @db.Decimal(12, 2)
+  currentValue Decimal?       @map("current_value") @db.Decimal(12, 2)
+  unit         String?        @db.VarChar(40)
+  confidence   GoalConfidence @default(ON_TRACK)
+  status       GoalStatus     @default(ACTIVE)
+  deletedAt    DateTime?      @map("deleted_at") @db.Timestamptz(6)
+  createdAt    DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt    DateTime       @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  user      UserProfile   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  projects  Project[]
+  habits    Habit[]
+  checkIns  GoalCheckIn[]
+  noteLinks NoteLink[]
+
+  @@index([userId, deletedAt, status, targetDate])
+  @@map("goals")
+}
+
+model GoalCheckIn {
+  id            String         @id @default(uuid()) @db.Uuid
+  goalId        String         @map("goal_id") @db.Uuid
+  userId        String         @map("user_id") @db.Uuid
+  confidence    GoalConfidence
+  recordedValue Decimal?       @map("recorded_value") @db.Decimal(12, 2)
+  note          String         @db.Text
+  localDate     String         @map("local_date") @db.Char(10)
+  createdAt     DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt     DateTime       @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  goal Goal        @relation(fields: [goalId], references: [id], onDelete: Cascade)
+  user UserProfile @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([goalId, createdAt(sort: Desc)])
+  @@index([userId, localDate])
+  @@map("goal_check_ins")
+}
+
+model Project {
+  id              String        @id @default(uuid()) @db.Uuid
+  userId          String        @map("user_id") @db.Uuid
+  goalId          String?       @map("goal_id") @db.Uuid
+  title           String        @db.VarChar(160)
+  description     String?       @db.Text
+  status          ProjectStatus @default(PLANNING)
+  targetStartDate DateTime?     @map("target_start_date") @db.Date
+  targetEndDate   DateTime?     @map("target_end_date") @db.Date
+  colorHex        String?       @map("color_hex") @db.Char(7)
+  icon            String?       @db.VarChar(40)
+  archivedAt      DateTime?     @map("archived_at") @db.Timestamptz(6)
+  deletedAt       DateTime?     @map("deleted_at") @db.Timestamptz(6)
+  createdAt       DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime      @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  owner          UserProfile        @relation("ProjectOwner", fields: [userId], references: [id], onDelete: Cascade)
+  goal           Goal?              @relation(fields: [goalId], references: [id], onDelete: SetNull)
+  members        ProjectMember[]
+  milestones     ProjectMilestone[]
+  tasks          Task[]
+  calendarEvents CalendarEvent[]
+  noteLinks      NoteLink[]
+
+  @@index([userId, deletedAt, status])
+  @@index([userId, goalId])
+  @@map("projects")
+}
+
+model ProjectMember {
+  id              String            @id @default(uuid()) @db.Uuid
+  projectId       String            @map("project_id") @db.Uuid
+  userId          String            @map("user_id") @db.Uuid
+  invitedByUserId String?           @map("invited_by_user_id") @db.Uuid
+  role            ProjectMemberRole @default(OWNER)
+  joinedAt        DateTime          @default(now()) @map("joined_at") @db.Timestamptz(6)
+  createdAt       DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime          @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  project   Project      @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  user      UserProfile  @relation("MemberUser", fields: [userId], references: [id], onDelete: Cascade)
+  invitedBy UserProfile? @relation("MemberInviter", fields: [invitedByUserId], references: [id], onDelete: SetNull)
+
+  @@unique([projectId, userId])
+  @@index([userId, role])
+  @@map("project_members")
+}
+
+model ProjectMilestone {
+  id          String    @id @default(uuid()) @db.Uuid
+  projectId   String    @map("project_id") @db.Uuid
+  userId      String    @map("user_id") @db.Uuid
+  title       String    @db.VarChar(160)
+  dueDate     DateTime? @map("due_date") @db.Date
+  isCompleted Boolean   @default(false) @map("is_completed")
+  completedAt DateTime? @map("completed_at") @db.Timestamptz(6)
+  sortOrder   Int       @default(0) @map("sort_order")
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  project Project     @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  user    UserProfile @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([projectId, sortOrder])
+  @@index([userId, dueDate])
+  @@map("project_milestones")
+}
+
+model Task {
+  id               String       @id @default(uuid()) @db.Uuid
+  userId           String       @map("user_id") @db.Uuid
+  projectId        String?      @map("project_id") @db.Uuid
+  parentTaskId     String?      @map("parent_task_id") @db.Uuid
+  title            String       @db.VarChar(200)
+  description      String?      @db.Text
+  status           TaskStatus   @default(TODO)
+  priority         TaskPriority @default(MEDIUM)
+  dueAt            DateTime?    @map("due_at") @db.Timestamptz(6)
+  scheduledDate    DateTime?    @map("scheduled_date") @db.Date
+  estimatedMinutes Int?         @map("estimated_minutes")
+  completedAt      DateTime?    @map("completed_at") @db.Timestamptz(6)
+  tags             String[]     @default([])
+  sortOrder        Int          @default(0) @map("sort_order")
+  recurrenceRule   String?      @map("recurrence_rule") @db.VarChar(255)
+  deletedAt        DateTime?    @map("deleted_at") @db.Timestamptz(6)
+  createdAt        DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime     @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  user           UserProfile     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  project        Project?        @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  parentTask     Task?           @relation("TaskSubtasks", fields: [parentTaskId], references: [id], onDelete: Cascade)
+  subtasks       Task[]          @relation("TaskSubtasks")
+  calendarEvents CalendarEvent[]
+  noteLinks      NoteLink[]
+
+  @@index([userId, deletedAt, status, dueAt])
+  @@index([userId, projectId, status])
+  @@index([parentTaskId])
+  @@map("tasks")
+}
+
+// ============================================================================
+// HABITS & CALENDAR
+// ============================================================================
+
+model Habit {
+  id                   String             @id @default(uuid()) @db.Uuid
+  userId               String             @map("user_id") @db.Uuid
+  goalId               String?            @map("goal_id") @db.Uuid
+  title                String             @db.VarChar(160)
+  description          String?            @db.Text
+  frequencyType        HabitFrequencyType @default(DAILY) @map("frequency_type")
+  targetDaysOfWeek     Int[]              @default([]) @map("target_days_of_week")
+  targetCountPerPeriod Int                @default(1) @map("target_count_per_period")
+  unit                 String?            @db.VarChar(40)
+  preferredWindow      HabitWindow        @default(ANYTIME) @map("preferred_window")
+  isArchived           Boolean            @default(false) @map("is_archived")
+  deletedAt            DateTime?          @map("deleted_at") @db.Timestamptz(6)
+  createdAt            DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt            DateTime           @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  user           UserProfile     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  goal           Goal?           @relation(fields: [goalId], references: [id], onDelete: SetNull)
+  logs           HabitLog[]
+  calendarEvents CalendarEvent[]
+
+  @@index([userId, deletedAt, isArchived])
+  @@index([userId, goalId])
+  @@map("habits")
+}
+
+model HabitLog {
+  id             String   @id @default(uuid()) @db.Uuid
+  habitId        String   @map("habit_id") @db.Uuid
+  userId         String   @map("user_id") @db.Uuid
+  localDate      String   @map("local_date") @db.Char(10)
+  completedCount Int      @default(1) @map("completed_count")
+  isCompleted    Boolean  @default(true) @map("is_completed")
+  note           String?  @db.Text
+  loggedAt       DateTime @default(now()) @map("logged_at") @db.Timestamptz(6)
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  habit Habit       @relation(fields: [habitId], references: [id], onDelete: Cascade)
+  user  UserProfile @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([habitId, localDate])
+  @@index([userId, localDate])
+  @@map("habit_logs")
+}
+
+model CalendarEvent {
+  id                      String              @id @default(uuid()) @db.Uuid
+  userId                  String              @map("user_id") @db.Uuid
+  taskId                  String?             @map("task_id") @db.Uuid
+  projectId               String?             @map("project_id") @db.Uuid
+  habitId                 String?             @map("habit_id") @db.Uuid
+  integrationConnectionId String?             @map("integration_connection_id") @db.Uuid
+  title                   String              @db.VarChar(200)
+  description             String?             @db.Text
+  startAt                 DateTime            @map("start_at") @db.Timestamptz(6)
+  endAt                   DateTime            @map("end_at") @db.Timestamptz(6)
+  isAllDay                Boolean             @default(false) @map("is_all_day")
+  eventType               CalendarEventType   @default(FOCUS) @map("event_type")
+  status                  CalendarEventStatus @default(SCHEDULED)
+  location                String?             @db.VarChar(255)
+  externalEventId         String?             @map("external_event_id") @db.VarChar(255)
+  externalCalendarId      String?             @map("external_calendar_id") @db.VarChar(255)
+  deletedAt               DateTime?           @map("deleted_at") @db.Timestamptz(6)
+  createdAt               DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt               DateTime            @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  user                  UserProfile            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  task                  Task?                  @relation(fields: [taskId], references: [id], onDelete: SetNull)
+  project               Project?               @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  habit                 Habit?                 @relation(fields: [habitId], references: [id], onDelete: SetNull)
+  integrationConnection IntegrationConnection? @relation(fields: [integrationConnectionId], references: [id], onDelete: SetNull)
+
+  @@index([userId, deletedAt, startAt, endAt])
+  @@index([taskId])
+  @@index([integrationConnectionId, externalEventId])
+  @@map("calendar_events")
+}
+
+// ============================================================================
+// NOTES & KNOWLEDGE MANAGEMENT
+// ============================================================================
+
+model Note {
+  id              String    @id @default(uuid()) @db.Uuid
+  userId          String    @map("user_id") @db.Uuid
+  title           String    @db.VarChar(255)
+  contentMarkdown String    @default("") @map("content_markdown") @db.Text
+  folder          String?   @db.VarChar(120)
+  isPinned        Boolean   @default(false) @map("is_pinned")
+  isArchived      Boolean   @default(false) @map("is_archived")
+  deletedAt       DateTime? @map("deleted_at") @db.Timestamptz(6)
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  user           UserProfile         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tagAssignments NoteTagAssignment[]
+  links          NoteLink[]
+
+  @@index([userId, deletedAt, isPinned, updatedAt(sort: Desc)])
+  @@index([userId, folder])
+  @@map("notes")
+}
+
+model NoteTag {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  name      String   @db.VarChar(64)
+  slug      String   @db.VarChar(64)
+  colorHex  String?  @map("color_hex") @db.Char(7)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  user        UserProfile         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  assignments NoteTagAssignment[]
+
+  @@unique([userId, slug])
+  @@index([userId, name])
+  @@map("note_tags")
+}
+
+model NoteTagAssignment {
+  id        String   @id @default(uuid()) @db.Uuid
+  noteId    String   @map("note_id") @db.Uuid
+  tagId     String   @map("tag_id") @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  note Note        @relation(fields: [noteId], references: [id], onDelete: Cascade)
+  tag  NoteTag     @relation(fields: [tagId], references: [id], onDelete: Cascade)
+  user UserProfile @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([noteId, tagId])
+  @@index([userId, tagId])
+  @@map("note_tag_assignments")
+}
+
+model NoteLink {
+  id         String             @id @default(uuid()) @db.Uuid
+  userId     String             @map("user_id") @db.Uuid
+  noteId     String             @map("note_id") @db.Uuid
+  targetType NoteLinkTargetType @map("target_type")
+  taskId     String?            @map("task_id") @db.Uuid
+  projectId  String?            @map("project_id") @db.Uuid
+  goalId     String?            @map("goal_id") @db.Uuid
+  createdAt  DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt  DateTime           @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  user    UserProfile @relation(fields: [userId], references: [id], onDelete: Cascade)
+  note    Note        @relation(fields: [noteId], references: [id], onDelete: Cascade)
+  task    Task?       @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  project Project?    @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  goal    Goal?       @relation(fields: [goalId], references: [id], onDelete: Cascade)
+
+  @@unique([noteId, taskId])
+  @@unique([noteId, projectId])
+  @@unique([noteId, goalId])
+  @@index([userId, targetType])
+  @@map("note_links")
+}
+
+// ============================================================================
+// AI ASSISTANT, MULTI-AGENT ORCHESTRATION & APPROVALS
+// ============================================================================
+
+model Conversation {
+  id            String    @id @default(uuid()) @db.Uuid
+  userId        String    @map("user_id") @db.Uuid
+  title         String    @default("New Conversation") @db.VarChar(200)
+  isArchived    Boolean   @default(false) @map("is_archived")
+  lastMessageAt DateTime? @map("last_message_at") @db.Timestamptz(6)
+  deletedAt     DateTime? @map("deleted_at") @db.Timestamptz(6)
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt     DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  user             UserProfile       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  messages         Message[]
+  agentRuns        AgentRun[]
+  approvalRequests ApprovalRequest[]
+
+  @@index([userId, deletedAt, lastMessageAt(sort: Desc)])
+  @@map("conversations")
+}
+
+model Message {
+  id             String      @id @default(uuid()) @db.Uuid
+  conversationId String      @map("conversation_id") @db.Uuid
+  userId         String      @map("user_id") @db.Uuid
+  role           MessageRole
+  content        String      @db.Text
+  metadataJson   Json?       @map("metadata_json") @db.JsonB
+  createdAt      DateTime    @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime    @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  conversation     Conversation      @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  user             UserProfile       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  triggeredRuns    AgentRun[]        @relation("TriggerMessage")
+  responseRuns     AgentRun[]        @relation("ResponseMessage")
+  approvalRequests ApprovalRequest[]
+
+  @@index([conversationId, createdAt(sort: Asc)])
+  @@index([userId, createdAt(sort: Desc)])
+  @@map("messages")
+}
+
+model AgentRun {
+  id                    String         @id @default(uuid()) @db.Uuid
+  userId                String         @map("user_id") @db.Uuid
+  conversationId        String         @map("conversation_id") @db.Uuid
+  triggerMessageId      String?        @map("trigger_message_id") @db.Uuid
+  responseMessageId     String?        @map("response_message_id") @db.Uuid
+  requestId             String         @map("request_id") @db.VarChar(64)
+  status                AgentRunStatus @default(RUNNING)
+  intentSummary         String?        @map("intent_summary") @db.Text
+  modelName             String         @map("model_name") @db.VarChar(80)
+  totalPromptTokens     Int            @default(0) @map("total_prompt_tokens")
+  totalCompletionTokens Int            @default(0) @map("total_completion_tokens")
+  durationMs            Int?           @map("duration_ms")
+  errorCode             String?        @map("error_code") @db.VarChar(64)
+  errorMessage          String?        @map("error_message") @db.Text
+  startedAt             DateTime       @default(now()) @map("started_at") @db.Timestamptz(6)
+  completedAt           DateTime?      @map("completed_at") @db.Timestamptz(6)
+  createdAt             DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt             DateTime       @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  user             UserProfile       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  conversation     Conversation      @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  triggerMessage   Message?          @relation("TriggerMessage", fields: [triggerMessageId], references: [id], onDelete: SetNull)
+  responseMessage  Message?          @relation("ResponseMessage", fields: [responseMessageId], references: [id], onDelete: SetNull)
+  executions       AgentExecution[]
+  toolCalls        ToolCall[]
+  approvalRequests ApprovalRequest[]
+  auditLogs        AuditLog[]
+
+  @@index([userId, createdAt(sort: Desc)])
+  @@index([conversationId, createdAt(sort: Desc)])
+  @@index([status])
+  @@map("agent_runs")
+}
+
+model AgentExecution {
+  id                String               @id @default(uuid()) @db.Uuid
+  agentRunId        String               @map("agent_run_id") @db.Uuid
+  userId            String               @map("user_id") @db.Uuid
+  agentName         AgentName            @map("agent_name")
+  stepOrder         Int                  @map("step_order")
+  taskBrief         String               @map("task_brief") @db.Text
+  outputSummaryJson Json?                @map("output_summary_json") @db.JsonB
+  status            AgentExecutionStatus @default(RUNNING)
+  modelName         String               @map("model_name") @db.VarChar(80)
+  promptTokens      Int                  @default(0) @map("prompt_tokens")
+  completionTokens  Int                  @default(0) @map("completion_tokens")
+  durationMs        Int?                 @map("duration_ms")
+  errorMessage      String?              @map("error_message") @db.Text
+  startedAt         DateTime             @default(now()) @map("started_at") @db.Timestamptz(6)
+  completedAt       DateTime?            @map("completed_at") @db.Timestamptz(6)
+  createdAt         DateTime             @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime             @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  agentRun  AgentRun    @relation(fields: [agentRunId], references: [id], onDelete: Cascade)
+  user      UserProfile @relation(fields: [userId], references: [id], onDelete: Cascade)
+  toolCalls ToolCall[]
+
+  @@index([agentRunId, stepOrder])
+  @@index([userId, agentName, createdAt(sort: Desc)])
+  @@map("agent_executions")
+}
+
+model ApprovalRequest {
+  id                      String         @id @default(uuid()) @db.Uuid
+  userId                  String         @map("user_id") @db.Uuid
+  conversationId          String         @map("conversation_id") @db.Uuid
+  agentRunId              String         @map("agent_run_id") @db.Uuid
+  messageId               String?        @map("message_id") @db.Uuid
+  status                  ApprovalStatus @default(PENDING)
+  summary                 String         @db.Text
+  proposedActionsJson     Json           @map("proposed_actions_json") @db.JsonB
+  executionIdempotencyKey String         @unique @default(uuid()) @map("execution_idempotency_key") @db.Uuid
+  expiresAt               DateTime       @map("expires_at") @db.Timestamptz(6)
+  decidedAt               DateTime?      @map("decided_at") @db.Timestamptz(6)
+  executedAt              DateTime?      @map("executed_at") @db.Timestamptz(6)
+  createdAt               DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt               DateTime       @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  user         UserProfile  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  agentRun     AgentRun     @relation(fields: [agentRunId], references: [id], onDelete: Cascade)
+  message      Message?     @relation(fields: [messageId], references: [id], onDelete: SetNull)
+  toolCalls    ToolCall[]
+
+  @@index([userId, status, expiresAt])
+  @@index([agentRunId])
+  @@map("approval_requests")
+}
+
+model ToolCall {
+  id                  String         @id @default(uuid()) @db.Uuid
+  agentExecutionId    String         @map("agent_execution_id") @db.Uuid
+  agentRunId          String         @map("agent_run_id") @db.Uuid
+  userId              String         @map("user_id") @db.Uuid
+  approvalRequestId   String?        @map("approval_request_id") @db.Uuid
+  mcpToolName         String         @map("mcp_tool_name") @db.VarChar(120)
+  approvalTier        ApprovalTier   @map("approval_tier")
+  status              ToolCallStatus @default(PROPOSED)
+  sanitizedInputJson  Json           @map("sanitized_input_json") @db.JsonB
+  sanitizedOutputJson Json?          @map("sanitized_output_json") @db.JsonB
+  affectedEntityType  String?        @map("affected_entity_type") @db.VarChar(40)
+  affectedEntityId    String?        @map("affected_entity_id") @db.Uuid
+  errorMessage        String?        @map("error_message") @db.Text
+  durationMs          Int?           @map("duration_ms")
+  executedAt          DateTime?      @map("executed_at") @db.Timestamptz(6)
+  createdAt           DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt           DateTime       @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  agentExecution  AgentExecution   @relation(fields: [agentExecutionId], references: [id], onDelete: Cascade)
+  agentRun        AgentRun         @relation(fields: [agentRunId], references: [id], onDelete: Cascade)
+  user            UserProfile      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  approvalRequest ApprovalRequest? @relation(fields: [approvalRequestId], references: [id], onDelete: SetNull)
+
+  @@index([agentRunId, createdAt])
+  @@index([approvalRequestId])
+  @@index([userId, mcpToolName, createdAt(sort: Desc)])
+  @@map("tool_calls")
+}
+
+// ============================================================================
+// NOTIFICATIONS, INTEGRATIONS & AUDIT LOGS
+// ============================================================================
+
+model Notification {
+  id               String           @id @default(uuid()) @db.Uuid
+  userId           String           @map("user_id") @db.Uuid
+  type             NotificationType
+  title            String           @db.VarChar(160)
+  body             String           @db.Text
+  targetEntityType String?          @map("target_entity_type") @db.VarChar(40)
+  targetEntityId   String?          @map("target_entity_id") @db.Uuid
+  idempotencyKey   String           @unique @map("idempotency_key") @db.VarChar(160)
+  isRead           Boolean          @default(false) @map("is_read")
+  readAt           DateTime?        @map("read_at") @db.Timestamptz(6)
+  scheduledFor     DateTime         @map("scheduled_for") @db.Timestamptz(6)
+  deliveredAt      DateTime?        @map("delivered_at") @db.Timestamptz(6)
+  createdAt        DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime         @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  user UserProfile @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, isRead, scheduledFor(sort: Desc)])
+  @@map("notifications")
+}
+
+model NotificationPreference {
+  id              String           @id @default(uuid()) @db.Uuid
+  userId          String           @map("user_id") @db.Uuid
+  type            NotificationType
+  inAppEnabled    Boolean          @default(true) @map("in_app_enabled")
+  pushEnabled     Boolean          @default(true) @map("push_enabled")
+  leadTimeMinutes Int              @default(15) @map("lead_time_minutes")
+  quietHoursStart String?          @map("quiet_hours_start") @db.Char(5)
+  quietHoursEnd   String?          @map("quiet_hours_end") @db.Char(5)
+  createdAt       DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime         @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  user UserProfile @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, type])
+  @@map("notification_preferences")
+}
+
+model PushDevice {
+  id            String         @id @default(uuid()) @db.Uuid
+  userId        String         @map("user_id") @db.Uuid
+  expoPushToken String         @unique @map("expo_push_token") @db.VarChar(255)
+  platform      DevicePlatform
+  isActive      Boolean        @default(true) @map("is_active")
+  lastSeenAt    DateTime       @default(now()) @map("last_seen_at") @db.Timestamptz(6)
+  createdAt     DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt     DateTime       @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  user UserProfile @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, isActive])
+  @@map("push_devices")
+}
+
+model IntegrationConnection {
+  id                    String              @id @default(uuid()) @db.Uuid
+  userId                String              @map("user_id") @db.Uuid
+  provider              IntegrationProvider
+  externalAccountId     String              @map("external_account_id") @db.VarChar(255)
+  externalEmail         String?             @map("external_email") @db.VarChar(320)
+  status                IntegrationStatus   @default(CONNECTED)
+  scopes                String[]            @default([])
+  accessTokenEncrypted  String?             @map("access_token_encrypted") @db.Text
+  refreshTokenEncrypted String?             @map("refresh_token_encrypted") @db.Text
+  encryptionKeyVersion  Int                 @default(1) @map("encryption_key_version")
+  tokenExpiresAt        DateTime?           @map("token_expires_at") @db.Timestamptz(6)
+  lastSyncedAt          DateTime?           @map("last_synced_at") @db.Timestamptz(6)
+  metadataJson          Json?               @map("metadata_json") @db.JsonB
+  createdAt             DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt             DateTime            @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  user           UserProfile     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  calendarEvents CalendarEvent[]
+
+  @@unique([userId, provider, externalAccountId])
+  @@index([userId, status])
+  @@map("integration_connections")
+}
+
+model AuditLog {
+  id            String         @id @default(uuid()) @db.Uuid
+  userId        String         @map("user_id") @db.Uuid
+  agentRunId    String?        @map("agent_run_id") @db.Uuid
+  actorType     AuditActorType @map("actor_type")
+  actorId       String         @map("actor_id") @db.VarChar(128)
+  action        String         @db.VarChar(120)
+  resourceType  String         @map("resource_type") @db.VarChar(60)
+  resourceId    String?        @map("resource_id") @db.Uuid
+  requestId     String?        @map("request_id") @db.VarChar(64)
+  ipAddressHash String?        @map("ip_address_hash") @db.VarChar(64)
+  userAgent     String?        @db.VarChar(255)
+  detailsJson   Json?          @map("details_json") @db.JsonB
+  createdAt     DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt     DateTime       @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  user     UserProfile @relation(fields: [userId], references: [id], onDelete: Cascade)
+  agentRun AgentRun?   @relation(fields: [agentRunId], references: [id], onDelete: SetNull)
+
+  @@index([userId, createdAt(sort: Desc)])
+  @@index([resourceType, resourceId])
+  @@index([agentRunId])
+  @@map("audit_logs")
+}
