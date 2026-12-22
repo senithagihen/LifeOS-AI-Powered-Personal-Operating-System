@@ -1,0 +1,21 @@
+{
+  "compilerOptions": {
+    "target": "ES2023",
+    "lib": ["ES2023"],
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "strict": true,
+    "esModuleInterop": true,
+    "skipLibCheck": true,
+    "forceConsistentCasingInFileNames": true,
+    "resolveJsonModule": true,
+    "isolatedModules": true,
+    "baseUrl": ".",
+    "paths": {
+      "@lifeos/shared": ["packages/shared/src/index.ts"],
+      "@lifeos/ai": ["packages/ai/src/index.ts"],
+      "@lifeos/config/*": ["packages/config/*"]
+    }
+  },
+  "exclude": ["node_modules", "**/dist", "**/.next", "**/.expo"]
+}

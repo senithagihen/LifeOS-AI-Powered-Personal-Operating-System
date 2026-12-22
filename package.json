@@ -1,0 +1,31 @@
+{
+  "name": "lifeos-monorepo",
+  "version": "0.1.0",
+  "private": true,
+  "packageManager": "pnpm@10.34.10",
+  "engines": {
+    "node": ">=20.19.0",
+    "pnpm": ">=10.0.0"
+  },
+  "scripts": {
+    "dev": "turbo run dev",
+    "dev:web": "turbo run dev --filter=@lifeos/web",
+    "dev:mobile": "pnpm --filter @lifeos/mobile start",
+    "dev:api": "turbo run dev --filter=@lifeos/api",
+    "dev:mcp": "turbo run dev --filter=@lifeos/mcp-server",
+    "build": "turbo run build",
+    "typecheck": "turbo run typecheck",
+    "lint": "turbo run lint",
+    "format": "prettier --write \"**/*.{ts,tsx,js,jsx,mjs,cjs,json,md,yaml,yml}\"",
+    "format:check": "prettier --check \"**/*.{ts,tsx,js,jsx,mjs,cjs,json,md,yaml,yml}\"",
+    "db:generate": "pnpm --filter @lifeos/api db:generate",
+    "db:validate": "pnpm --filter @lifeos/api db:validate",
+    "clean": "turbo run clean"
+  },
+  "devDependencies": {
+    "@lifeos/config": "workspace:*",
+    "prettier": "^3.10.3",
+    "turbo": "^2.11.17",
+    "typescript": "^5.9.3"
+  }
+}

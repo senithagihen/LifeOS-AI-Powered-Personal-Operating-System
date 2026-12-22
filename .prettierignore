@@ -1,0 +1,14 @@
+node_modules
+dist
+build
+.next
+.expo
+.turbo
+.pnpm-store
+pnpm-lock.yaml
+coverage
+*.tsbuildinfo
+apps/api/generated
+apps/web/next-env.d.ts
+apps/mobile/.expo
+apps/mobile/expo-env.d.ts

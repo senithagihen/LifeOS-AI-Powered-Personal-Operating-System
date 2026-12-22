@@ -7,6 +7,7 @@
 ---
 
 ## ADR-001: Express Modular Monolith vs. Microservices
+
 - **Status:** Accepted
 - **Context:** LifeOS has 10 interconnected personal productivity modules plus a multi-agent AI orchestrator. Multi-domain workflows (e.g., scheduling a task onto the calendar and updating project/goal progress) require transactional consistency.
 - **Decision:** Build the backend (`apps/api`) as a **modular monolith** in Node.js + Express + TypeScript with strict module folders (`modules/tasks`, `modules/calendar`, etc.) communicating only via exported service interfaces.
@@ -16,6 +17,7 @@
 ---
 
 ## ADR-002: `pnpm` + `Turborepo` Monorepo
+
 - **Status:** Accepted
 - **Context:** LifeOS spans Web, Mobile, Backend, AI Agents, MCP Tools, and Database layers all written in TypeScript.
 - **Decision:** Use `pnpm` workspaces with `Turborepo` task orchestration and shared `packages/shared`, `packages/db`, `packages/ai`, `packages/mcp`, and `packages/config`.
@@ -25,6 +27,7 @@
 ---
 
 ## ADR-003: Contract-First Validation with Zod in `packages/shared`
+
 - **Status:** Accepted
 - **Context:** Request payloads, form inputs, and Gemini MCP tool arguments all validate the same domain concepts.
 - **Decision:** Define all DTOs, enums, and input schemas once in `packages/shared` using **Zod**, deriving TypeScript types (`z.infer`) and Gemini JSON schemas from them.
@@ -34,6 +37,7 @@
 ---
 
 ## ADR-004: PostgreSQL + Prisma ORM (with `pgvector` Phase 2 Path)
+
 - **Status:** Accepted
 - **Context:** LifeOS requires strong relational integrity across Tasks, Projects, Goals, Habits, Calendar Blocks, and AI Audit Logs, plus full-text search for Notes.
 - **Decision:** Use **PostgreSQL 16+** via **Prisma ORM** (`packages/db`), leveraging native Postgres `TSVECTOR` + `GIN` indexes for MVP note search and reserving `pgvector` for Phase 2 semantic RAG.
@@ -43,6 +47,7 @@
 ---
 
 ## ADR-005: Clerk for Cross-Platform Authentication
+
 - **Status:** Accepted
 - **Context:** Both `Next.js` (Web) and `Expo React Native` (Mobile) need secure auth, OAuth providers, and short-lived JWT verification on `Express`.
 - **Decision:** Standardize authentication on **Clerk** (`@clerk/nextjs`, `@clerk/clerk-expo` + `expo-secure-store`, `@clerk/express`), mapping `clerkUserId` to an internal PostgreSQL `User` table.
@@ -52,6 +57,7 @@
 ---
 
 ## ADR-006: Backend-Only Google Gemini API with Model Tiering
+
 - **Status:** Accepted
 - **Context:** AI features span fast routing/daily briefs and complex multi-agent planning, requiring low latency, cost control, and strict secret protection.
 - **Decision:** Route all **Google Gemini API** calls exclusively through `packages/ai` running inside `apps/api`, using model tiering (Flash for routing/simple extraction, Pro for multi-step planning/reviews) and SSE streaming.
@@ -61,6 +67,7 @@
 ---
 
 ## ADR-007: Model Context Protocol (MCP) + Service-Layer Isolation
+
 - **Status:** Accepted
 - **Context:** Seven logical AI agents need structured access to read and mutate personal life data safely without duplicating business logic or bypassing authorization.
 - **Decision:** Expose domain capabilities through typed **MCP tools** (`packages/mcp`) backed by injected `apps/api` domain service interfaces. Start with an **in-process MCP transport** inside the monolith; agents never import Prisma.
@@ -70,6 +77,7 @@
 ---
 
 ## ADR-008: Human-in-the-Loop `AIActionPlan` Approval Gate
+
 - **Status:** Accepted
 - **Context:** Autonomous AI writes or deletions (e.g., rescheduling calendar blocks or deleting tasks) carry high user-trust risk if executed silently or triggered via prompt injection.
 - **Decision:** Enforce Tier 0 (auto read), Tier 1 (batched `AIActionPlan` preview -> 1-click Approve), and Tier 2 (explicit confirmation with item list for destructive/overwrite actions), backed by 15-minute plan TTLs, idempotency keys, and `AIActionLog` auditing.
@@ -79,6 +87,7 @@
 ---
 
 ## ADR-009: Timezone-Safe Temporal Modeling (UTC Instants + `localDate`)
+
 - **Status:** Accepted
 - **Context:** Habit streaks, "Today" task due views, and calendar boundaries break easily across timezones and Daylight Saving Time if evaluated in server UTC.
 - **Decision:** Store exact timestamps (`startAt`, `endAt`, `dueAt`) as UTC `TIMESTAMPTZ`, store user IANA timezone on `User`, and store habit check-in dates as explicit `YYYY-MM-DD` `localDate` strings.

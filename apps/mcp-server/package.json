@@ -1,0 +1,28 @@
+{
+  "name": "@lifeos/mcp-server",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "./dist/index.js",
+  "scripts": {
+    "dev": "tsx watch src/index.ts",
+    "build": "tsc -p tsconfig.json",
+    "start": "node dist/index.js",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "lint": "eslint .",
+    "clean": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\""
+  },
+  "dependencies": {
+    "@lifeos/shared": "workspace:*",
+    "@modelcontextprotocol/sdk": "^1.32.3",
+    "dotenv": "^18.0.10",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@lifeos/config": "workspace:*",
+    "@types/node": "^26.6.12",
+    "eslint": "^10.0.0",
+    "tsx": "^4.23.16",
+    "typescript": "^5.9.3"
+  }
+}

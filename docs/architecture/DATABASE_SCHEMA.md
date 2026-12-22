@@ -14,6 +14,7 @@ This document defines the complete relational PostgreSQL schema and proposed Pri
 
 > [!NOTE]
 > **Naming Alignment with Earlier Architecture Docs:**
+>
 > - `UserProfile` represents the authenticated LifeOS user record mapped to `clerkUserId`.
 > - `CalendarEvent` models both internal LifeOS time blocks (`FOCUS`, `HABIT`, `BREAK`) and scheduled events (`MEETING`, `PERSONAL`), as well as future synced external events via `IntegrationConnection`.
 > - `AgentRun`, `AgentExecution`, `ToolCall`, and `ApprovalRequest` formalize the multi-agent orchestration lifecycle and human-in-the-loop approval pipeline described in [AI_ARCHITECTURE.md](file:///c:/Users/senit/Desktop/WEB-DEV/Projects/LifeOS-AI-Powered-Personal-Operating-System/docs/architecture/AI_ARCHITECTURE.md).
@@ -23,11 +24,13 @@ This document defines the complete relational PostgreSQL schema and proposed Pri
 ## 2. Database Design Policies
 
 ### 2.1 Multi-User Data Isolation
+
 - Every user-owned table carries a non-null `userId` (`UUID`) foreign key referencing `UserProfile.id` (with `ProjectMember` also supporting future shared project access).
 - Every query in `apps/api` domain services must filter by the Clerk-derived `userId` (or verified `ProjectMember` membership).
 - Composite indexes lead with `user_id` so tenant-scoped queries never scan across other users' rows.
 
 ### 2.2 PostgreSQL Data Types
+
 - **Primary Keys:** `UUID` (`@db.Uuid` with `gen_random_uuid()` / Prisma `uuid()`), preventing sequential ID enumeration (`IDOR` hardening).
 - **Timestamps:** `TIMESTAMPTZ(6)` (`@db.Timestamptz(6)`) stored in UTC across all instant fields (`createdAt`, `updatedAt`, `deletedAt`, `startAt`, `endAt`, `dueAt`).
 - **Date-Only & Local Calendar Fields:** `DATE` (`@db.Date`) for milestone/goal target dates and `CHAR(10)` (`@db.Char(10)`, `YYYY-MM-DD`) for `HabitLog.localDate` / `GoalCheckIn.localDate` anchored to the user's IANA timezone.
@@ -35,14 +38,17 @@ This document defines the complete relational PostgreSQL schema and proposed Pri
 - **Full-Text Search:** PostgreSQL `TSVECTOR` + `GIN` index on `Note` (managed via SQL migration trigger).
 
 ### 2.3 Soft Deletion Policy
-| Strategy | Entities | Rationale & Constraint Handling |
-| :--- | :--- | :--- |
-| **Soft Delete (`deletedAt`)** | `UserProfile`, `Task`, `Project`, `Goal`, `Habit`, `CalendarEvent`, `Note` | Protects against accidental loss, enables 30-day Trash recovery for Notes, and preserves historical links during undo windows. Unique business keys (e.g., `NoteTag.name` per user) use **partial unique indexes** (`WHERE deleted_at IS NULL`) in SQL migrations. |
-| **Immutable / Hard Records** | `HabitLog`, `GoalCheckIn`, `Message`, `AgentRun`, `AgentExecution`, `ToolCall`, `ApprovalRequest`, `AuditLog` | Time-series logs, AI transcripts, and audit trails are append-only or state-machine driven rather than soft-deleted. |
-| **Hard Erasure (GDPR / App Store)** | All user tables (`ON DELETE CASCADE`) | Explicit user account deletion permanently purges `UserProfile` and cascades across all personal records. |
+
+| Strategy                            | Entities                                                                                                      | Rationale & Constraint Handling                                                                                                                                                                                                                                    |
+| :---------------------------------- | :------------------------------------------------------------------------------------------------------------ | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Soft Delete (`deletedAt`)**       | `UserProfile`, `Task`, `Project`, `Goal`, `Habit`, `CalendarEvent`, `Note`                                    | Protects against accidental loss, enables 30-day Trash recovery for Notes, and preserves historical links during undo windows. Unique business keys (e.g., `NoteTag.name` per user) use **partial unique indexes** (`WHERE deleted_at IS NULL`) in SQL migrations. |
+| **Immutable / Hard Records**        | `HabitLog`, `GoalCheckIn`, `Message`, `AgentRun`, `AgentExecution`, `ToolCall`, `ApprovalRequest`, `AuditLog` | Time-series logs, AI transcripts, and audit trails are append-only or state-machine driven rather than soft-deleted.                                                                                                                                               |
+| **Hard Erasure (GDPR / App Store)** | All user tables (`ON DELETE CASCADE`)                                                                         | Explicit user account deletion permanently purges `UserProfile` and cascades across all personal records.                                                                                                                                                          |
 
 ### 2.4 Transactional Boundaries (`prisma.$transaction`)
+
 The backend must wrap the following state transitions in ACID transactions:
+
 1. **User Provisioning:** Creating `UserProfile` + default `NotificationPreference` rows.
 2. **Project Creation:** Creating `Project` + owner `ProjectMember` row (`role = OWNER`).
 3. **Habit Check-In:** Upserting `HabitLog` (`(habitId, localDate)`) + verifying streak/goal alignment.
@@ -50,6 +56,7 @@ The backend must wrap the following state transitions in ACID transactions:
 5. **Project Deletion / Archival:** Updating `Project` status/deletion + moving or deleting child `Task` records as requested by the user.
 
 ### 2.5 Sensitive Information Protection
+
 - `IntegrationConnection` never stores plaintext OAuth access/refresh tokens; tokens are encrypted at the application layer (AES-256-GCM envelope encryption -> `accessTokenEncrypted`, `refreshTokenEncrypted`) with `encryptionKeyVersion`.
 - `ToolCall` and `AuditLog` payloads redact secrets, JWTs, and sensitive credential fields before persistence.
 
@@ -115,6 +122,7 @@ erDiagram
 ## 4. Detailed Entity Specifications
 
 ### 4.1 `UserProfile`
+
 - **PK:** `id` (`UUID`)
 - **Fields:**
   - `id`: `UUID` (NOT NULL)
@@ -134,67 +142,78 @@ erDiagram
 - **Indexes & Constraints:** Unique on `clerkUserId`, `email`; index on `(deletedAt)`.
 
 ### 4.2 `Project`
+
 - **PK:** `id` (`UUID`)
 - **FKs:** `userId -> UserProfile.id` (`CASCADE`, owner), `goalId -> Goal.id` (`SET NULL`)
 - **Fields:** `title` (`VARCHAR(160)`), `description` (`TEXT`, nullable), `status` (`ProjectStatus`: `PLANNING | ACTIVE | ON_HOLD | COMPLETED | ARCHIVED`), `targetStartDate` (`DATE`, nullable), `targetEndDate` (`DATE`, nullable), `colorHex` (`CHAR(7)`, nullable), `icon` (`VARCHAR(40)`, nullable), `archivedAt` (`TIMESTAMPTZ`, nullable), `deletedAt` (`TIMESTAMPTZ`, nullable), `createdAt`, `updatedAt`.
 - **Indexes:** `(userId, status, deletedAt)`, `(userId, goalId)`.
 
 ### 4.3 `ProjectMember`
+
 - **PK:** `id` (`UUID`)
 - **FKs:** `projectId -> Project.id` (`CASCADE`), `userId -> UserProfile.id` (`CASCADE`), `invitedByUserId -> UserProfile.id` (`SET NULL`)
 - **Fields:** `role` (`ProjectMemberRole`: `OWNER | EDITOR | VIEWER`), `joinedAt` (`TIMESTAMPTZ`), `createdAt`, `updatedAt`.
 - **Unique & Indexes:** Unique `(projectId, userId)`; index `(userId, role)`.
 - **Extensibility Note:** In MVP, every project gets an `OWNER` row on creation; Phase 3 collaborative sharing activates `EDITOR`/`VIEWER` invitations with zero schema changes.
 
-### 4.4 `ProjectMilestone` *(Supporting Entity)*
+### 4.4 `ProjectMilestone` _(Supporting Entity)_
+
 - **PK:** `id` (`UUID`)
 - **FKs:** `projectId -> Project.id` (`CASCADE`), `userId -> UserProfile.id` (`CASCADE`)
 - **Fields:** `title` (`VARCHAR(160)`), `dueDate` (`DATE`, nullable), `isCompleted` (`BOOLEAN`, default `false`), `completedAt` (`TIMESTAMPTZ`, nullable), `sortOrder` (`INTEGER`, default `0`), `createdAt`, `updatedAt`.
 - **Indexes:** `(projectId, sortOrder)`, `(userId, dueDate)`.
 
 ### 4.5 `Task`
+
 - **PK:** `id` (`UUID`)
 - **FKs:** `userId -> UserProfile.id` (`CASCADE`), `projectId -> Project.id` (`SET NULL`), `parentTaskId -> Task.id` (`CASCADE`)
 - **Fields:** `title` (`VARCHAR(200)`), `description` (`TEXT`, nullable), `status` (`TaskStatus`: `TODO | IN_PROGRESS | DONE | CANCELLED`), `priority` (`TaskPriority`: `LOW | MEDIUM | HIGH | URGENT`), `dueAt` (`TIMESTAMPTZ`, nullable), `scheduledDate` (`DATE`, nullable), `estimatedMinutes` (`INTEGER`, nullable), `completedAt` (`TIMESTAMPTZ`, nullable), `tags` (`TEXT[]`, default `{}`), `sortOrder` (`INTEGER`, default `0`), `recurrenceRule` (`VARCHAR(255)`, nullable — Phase 2), `deletedAt` (`TIMESTAMPTZ`, nullable), `createdAt`, `updatedAt`.
 - **Indexes:** `(userId, deletedAt, status, dueAt)`, `(userId, projectId, status)`, `(parentTaskId)`.
 
 ### 4.6 `Goal`
+
 - **PK:** `id` (`UUID`)
 - **FKs:** `userId -> UserProfile.id` (`CASCADE`)
 - **Fields:** `title` (`VARCHAR(160)`), `motivation` (`TEXT`, nullable), `category` (`GoalCategory`: `CAREER | HEALTH | LEARNING | FINANCE | PERSONAL`), `timeframe` (`GoalTimeframe`: `QUARTERLY | ANNUAL | CUSTOM`), `targetDate` (`DATE`, nullable), `metricType` (`GoalMetricType`: `BOOLEAN | NUMERIC | PROJECT_ROLLUP`), `startValue` (`DECIMAL(12,2)`, nullable), `targetValue` (`DECIMAL(12,2)`, nullable), `currentValue` (`DECIMAL(12,2)`, nullable), `unit` (`VARCHAR(40)`, nullable), `confidence` (`GoalConfidence`: `ON_TRACK | AT_RISK | OFF_TRACK`), `status` (`GoalStatus`: `ACTIVE | ACHIEVED | ABANDONED`), `deletedAt` (`TIMESTAMPTZ`, nullable), `createdAt`, `updatedAt`.
 - **Indexes:** `(userId, deletedAt, status, targetDate)`.
 
-### 4.7 `GoalCheckIn` *(Supporting Entity)*
+### 4.7 `GoalCheckIn` _(Supporting Entity)_
+
 - **PK:** `id` (`UUID`)
 - **FKs:** `goalId -> Goal.id` (`CASCADE`), `userId -> UserProfile.id` (`CASCADE`)
 - **Fields:** `confidence` (`GoalConfidence`), `recordedValue` (`DECIMAL(12,2)`, nullable), `note` (`TEXT`), `localDate` (`CHAR(10)`), `createdAt`, `updatedAt`.
 - **Indexes:** `(goalId, createdAt DESC)`, `(userId, localDate)`.
 
 ### 4.8 `Habit`
+
 - **PK:** `id` (`UUID`)
 - **FKs:** `userId -> UserProfile.id` (`CASCADE`), `goalId -> Goal.id` (`SET NULL`)
 - **Fields:** `title` (`VARCHAR(160)`), `description` (`TEXT`, nullable), `frequencyType` (`HabitFrequencyType`: `DAILY | SPECIFIC_DAYS | WEEKLY_COUNT`), `targetDaysOfWeek` (`INTEGER[]`, default `{}`), `targetCountPerPeriod` (`INTEGER`, default `1`), `unit` (`VARCHAR(40)`, nullable), `preferredWindow` (`HabitWindow`: `MORNING | AFTERNOON | EVENING | ANYTIME`), `isArchived` (`BOOLEAN`, default `false`), `deletedAt` (`TIMESTAMPTZ`, nullable), `createdAt`, `updatedAt`.
 - **Indexes:** `(userId, deletedAt, isArchived)`, `(userId, goalId)`.
 
 ### 4.9 `HabitLog`
+
 - **PK:** `id` (`UUID`)
 - **FKs:** `habitId -> Habit.id` (`CASCADE`), `userId -> UserProfile.id` (`CASCADE`)
 - **Fields:** `localDate` (`CHAR(10)` `YYYY-MM-DD`), `completedCount` (`INTEGER`, default `1`), `isCompleted` (`BOOLEAN`, default `true`), `note` (`TEXT`, nullable), `loggedAt` (`TIMESTAMPTZ`, default `now()`), `createdAt`, `updatedAt`.
 - **Unique & Indexes:** Unique `(habitId, localDate)`; index `(userId, localDate)`.
 
 ### 4.10 `CalendarEvent`
+
 - **PK:** `id` (`UUID`)
 - **FKs:** `userId -> UserProfile.id` (`CASCADE`), `taskId -> Task.id` (`SET NULL`), `projectId -> Project.id` (`SET NULL`), `habitId -> Habit.id` (`SET NULL`), `integrationConnectionId -> IntegrationConnection.id` (`SET NULL`)
 - **Fields:** `title` (`VARCHAR(200)`), `description` (`TEXT`, nullable), `startAt` (`TIMESTAMPTZ`), `endAt` (`TIMESTAMPTZ`), `isAllDay` (`BOOLEAN`, default `false`), `eventType` (`CalendarEventType`: `FOCUS | MEETING | PERSONAL | HABIT | BREAK`), `status` (`CalendarEventStatus`: `SCHEDULED | COMPLETED | MISSED | CANCELLED`), `location` (`VARCHAR(255)`, nullable), `externalEventId` (`VARCHAR(255)`, nullable), `externalCalendarId` (`VARCHAR(255)`, nullable), `deletedAt` (`TIMESTAMPTZ`, nullable), `createdAt`, `updatedAt`.
 - **Unique & Indexes:** Partial unique `(integrationConnectionId, externalEventId)` where `externalEventId IS NOT NULL`; index `(userId, deletedAt, startAt, endAt)`; SQL check `"endAt" > "startAt"`.
 
 ### 4.11 `Note`
+
 - **PK:** `id` (`UUID`)
 - **FKs:** `userId -> UserProfile.id` (`CASCADE`)
 - **Fields:** `title` (`VARCHAR(255)`), `contentMarkdown` (`TEXT`, default `''`), `folder` (`VARCHAR(120)`, nullable), `isPinned` (`BOOLEAN`, default `false`), `isArchived` (`BOOLEAN`, default `false`), `deletedAt` (`TIMESTAMPTZ`, nullable), `createdAt`, `updatedAt`. (SQL migration adds `search_vector TSVECTOR` + GIN index).
 - **Indexes:** `(userId, deletedAt, isPinned, updatedAt DESC)`, `(userId, folder)`.
 
 ### 4.12 `NoteTag` & `NoteTagAssignment`
+
 - **`NoteTag`:**
   - **PK:** `id` (`UUID`), **FK:** `userId -> UserProfile.id` (`CASCADE`)
   - **Fields:** `name` (`VARCHAR(64)`), `slug` (`VARCHAR(64)`), `colorHex` (`CHAR(7)`, nullable), `createdAt`, `updatedAt`.
@@ -203,49 +222,57 @@ erDiagram
   - **PK:** `id` (`UUID`), **FKs:** `noteId -> Note.id` (`CASCADE`), `tagId -> NoteTag.id` (`CASCADE`), `userId -> UserProfile.id` (`CASCADE`).
   - **Unique:** `(noteId, tagId)`; **Index:** `(userId, tagId)`.
 
-### 4.13 `NoteLink` *(Supporting Entity)*
+### 4.13 `NoteLink` _(Supporting Entity)_
+
 - **PK:** `id` (`UUID`)
 - **FKs:** `userId -> UserProfile.id` (`CASCADE`), `noteId -> Note.id` (`CASCADE`), `taskId -> Task.id` (`CASCADE`), `projectId -> Project.id` (`CASCADE`), `goalId -> Goal.id` (`CASCADE`)
 - **Fields:** `targetType` (`NoteLinkTargetType`: `TASK | PROJECT | GOAL`), `createdAt`, `updatedAt`.
 - **Unique & Indexes:** Unique `(noteId, taskId)`, `(noteId, projectId)`, `(noteId, goalId)`; index `(userId, targetType)`.
 
 ### 4.14 `Conversation`
+
 - **PK:** `id` (`UUID`)
 - **FKs:** `userId -> UserProfile.id` (`CASCADE`)
 - **Fields:** `title` (`VARCHAR(200)`), `isArchived` (`BOOLEAN`, default `false`), `lastMessageAt` (`TIMESTAMPTZ`, nullable), `deletedAt` (`TIMESTAMPTZ`, nullable), `createdAt`, `updatedAt`.
 - **Indexes:** `(userId, deletedAt, lastMessageAt DESC)`.
 
 ### 4.15 `Message`
+
 - **PK:** `id` (`UUID`)
 - **FKs:** `conversationId -> Conversation.id` (`CASCADE`), `userId -> UserProfile.id` (`CASCADE`)
 - **Fields:** `role` (`MessageRole`: `USER | ASSISTANT | SYSTEM`), `content` (`TEXT`), `metadataJson` (`JSONB`, nullable), `createdAt`, `updatedAt`.
 - **Indexes:** `(conversationId, createdAt ASC)`, `(userId, createdAt DESC)`.
 
 ### 4.16 `AgentRun`
+
 - **PK:** `id` (`UUID`)
 - **FKs:** `userId -> UserProfile.id` (`CASCADE`), `conversationId -> Conversation.id` (`CASCADE`), `triggerMessageId -> Message.id` (`SET NULL`), `responseMessageId -> Message.id` (`SET NULL`)
 - **Fields:** `requestId` (`VARCHAR(64)`), `status` (`AgentRunStatus`: `RUNNING | AWAITING_APPROVAL | COMPLETED | FAILED | CANCELLED`), `intentSummary` (`TEXT`, nullable), `modelName` (`VARCHAR(80)`), `totalPromptTokens` (`INTEGER`, default `0`), `totalCompletionTokens` (`INTEGER`, default `0`), `durationMs` (`INTEGER`, nullable), `errorCode` (`VARCHAR(64)`, nullable), `errorMessage` (`TEXT`, nullable), `startedAt` (`TIMESTAMPTZ`), `completedAt` (`TIMESTAMPTZ`, nullable), `createdAt`, `updatedAt`.
 - **Indexes:** `(userId, createdAt DESC)`, `(conversationId, createdAt DESC)`, `(status)`.
 
 ### 4.17 `AgentExecution`
+
 - **PK:** `id` (`UUID`)
 - **FKs:** `agentRunId -> AgentRun.id` (`CASCADE`), `userId -> UserProfile.id` (`CASCADE`)
 - **Fields:** `agentName` (`AgentName`: `ORCHESTRATOR | TASK | PLANNING | GOAL | CALENDAR | KNOWLEDGE | REVIEW`), `stepOrder` (`INTEGER`), `taskBrief` (`TEXT`), `outputSummaryJson` (`JSONB`, nullable), `status` (`AgentExecutionStatus`: `RUNNING | COMPLETED | FAILED | TIMED_OUT`), `modelName` (`VARCHAR(80)`), `promptTokens` (`INTEGER`, default `0`), `completionTokens` (`INTEGER`, default `0`), `durationMs` (`INTEGER`, nullable), `errorMessage` (`TEXT`, nullable), `startedAt` (`TIMESTAMPTZ`), `completedAt` (`TIMESTAMPTZ`, nullable), `createdAt`, `updatedAt`.
 - **Indexes:** `(agentRunId, stepOrder)`, `(userId, agentName, createdAt DESC)`.
 
 ### 4.18 `ToolCall`
+
 - **PK:** `id` (`UUID`)
 - **FKs:** `agentExecutionId -> AgentExecution.id` (`CASCADE`), `agentRunId -> AgentRun.id` (`CASCADE`), `userId -> UserProfile.id` (`CASCADE`), `approvalRequestId -> ApprovalRequest.id` (`SET NULL`)
 - **Fields:** `mcpToolName` (`VARCHAR(120)`), `approvalTier` (`ApprovalTier`: `TIER_0_READ | TIER_1_WRITE | TIER_2_SENSITIVE`), `status` (`ToolCallStatus`: `PROPOSED | EXECUTED | REJECTED | FAILED | SKIPPED`), `sanitizedInputJson` (`JSONB`), `sanitizedOutputJson` (`JSONB`, nullable), `affectedEntityType` (`VARCHAR(40)`, nullable), `affectedEntityId` (`UUID`, nullable), `errorMessage` (`TEXT`, nullable), `durationMs` (`INTEGER`, nullable), `executedAt` (`TIMESTAMPTZ`, nullable), `createdAt`, `updatedAt`.
 - **Indexes:** `(agentRunId, createdAt)`, `(approvalRequestId)`, `(userId, mcpToolName, createdAt DESC)`.
 
 ### 4.19 `ApprovalRequest`
+
 - **PK:** `id` (`UUID`)
 - **FKs:** `userId -> UserProfile.id` (`CASCADE`), `conversationId -> Conversation.id` (`CASCADE`), `agentRunId -> AgentRun.id` (`CASCADE`), `messageId -> Message.id` (`SET NULL`)
 - **Fields:** `status` (`ApprovalStatus`: `PENDING | APPROVED | REJECTED | EXPIRED | EXECUTED | PARTIALLY_FAILED`), `summary` (`TEXT`), `proposedActionsJson` (`JSONB`), `executionIdempotencyKey` (`UUID`, UNIQUE), `expiresAt` (`TIMESTAMPTZ`), `decidedAt` (`TIMESTAMPTZ`, nullable), `executedAt` (`TIMESTAMPTZ`, nullable), `createdAt`, `updatedAt`.
 - **Indexes:** `(userId, status, expiresAt)`, `(agentRunId)`.
 
 ### 4.20 `Notification`, `NotificationPreference` & `PushDevice`
+
 - **`Notification`:**
   - **PK:** `id` (`UUID`), **FK:** `userId -> UserProfile.id` (`CASCADE`)
   - **Fields:** `type` (`NotificationType`: `TASK_DUE | EVENT_STARTING | HABIT_REMINDER | AI_ACTION_COMPLETED | WEEKLY_REVIEW_READY`), `title` (`VARCHAR(160)`), `body` (`TEXT`), `targetEntityType` (`VARCHAR(40)`, nullable), `targetEntityId` (`UUID`, nullable), `idempotencyKey` (`VARCHAR(160)`, UNIQUE), `isRead` (`BOOLEAN`, default `false`), `readAt` (`TIMESTAMPTZ`, nullable), `scheduledFor` (`TIMESTAMPTZ`), `deliveredAt` (`TIMESTAMPTZ`, nullable), `createdAt`, `updatedAt`.
@@ -260,6 +287,7 @@ erDiagram
   - **Indexes:** `(userId, isActive)`.
 
 ### 4.21 `IntegrationConnection`
+
 - **PK:** `id` (`UUID`)
 - **FKs:** `userId -> UserProfile.id` (`CASCADE`)
 - **Fields:** `provider` (`IntegrationProvider`: `GOOGLE_CALENDAR | APPLE_CALENDAR | NOTION | GITHUB | SLACK`), `externalAccountId` (`VARCHAR(255)`), `externalEmail` (`VARCHAR(320)`, nullable), `status` (`IntegrationStatus`: `CONNECTED | EXPIRED | REVOKED | ERROR`), `scopes` (`TEXT[]`, default `{}`), `accessTokenEncrypted` (`TEXT`, nullable), `refreshTokenEncrypted` (`TEXT`, nullable), `encryptionKeyVersion` (`INTEGER`, default `1`), `tokenExpiresAt` (`TIMESTAMPTZ`, nullable), `lastSyncedAt` (`TIMESTAMPTZ`, nullable), `metadataJson` (`JSONB`, nullable), `createdAt`, `updatedAt`.
@@ -267,6 +295,7 @@ erDiagram
 - **Security Note:** Encrypted token fields must never be selected in default user-facing queries.
 
 ### 4.22 `AuditLog`
+
 - **PK:** `id` (`UUID`)
 - **FKs:** `userId -> UserProfile.id` (`CASCADE`), `agentRunId -> AgentRun.id` (`SET NULL`)
 - **Fields:** `actorType` (`AuditActorType`: `USER | AI_AGENT | SYSTEM`), `actorId` (`VARCHAR(128)`), `action` (`VARCHAR(120)` — e.g. `TASK_DELETED`, `AI_PLAN_APPROVED`, `ACCOUNT_EXPORTED`), `resourceType` (`VARCHAR(60)`), `resourceId` (`UUID`, nullable), `requestId` (`VARCHAR(64)`, nullable), `ipAddressHash` (`VARCHAR(64)`, nullable), `userAgent` (`VARCHAR(255)`, nullable), `detailsJson` (`JSONB`, nullable), `createdAt`, `updatedAt`.
@@ -1124,7 +1153,9 @@ model AuditLog {
 ```
 
 ### 5.1 Companion SQL Migration Enhancements (Applied Alongside Initial Prisma Migration)
+
 Certain PostgreSQL-native constraints and indexes are not natively expressible in Prisma schema syntax and will be added directly to the SQL migration file during implementation:
+
 1. **Calendar Duration Check:** `ALTER TABLE calendar_events ADD CONSTRAINT chk_calendar_events_range CHECK (end_at > start_at);`
 2. **NoteLink Exclusivity Check:** Ensure exactly one of `(task_id, project_id, goal_id)` is non-null matching `target_type`.
 3. **Partial Unique Index for External Calendar Sync:** `CREATE UNIQUE INDEX uq_calendar_events_external ON calendar_events (integration_connection_id, external_event_id) WHERE external_event_id IS NOT NULL AND deleted_at IS NULL;`
@@ -1134,12 +1165,12 @@ Certain PostgreSQL-native constraints and indexes are not natively expressible i
 
 ## 6. Schema Review & Consistency Audit
 
-| Check | Result | Notes / Verification |
-| :--- | :---: | :--- |
-| **All 19 requested entities modeled** | Pass | `UserProfile`, `Task`, `Project`, `ProjectMember`, `Goal`, `Habit`, `HabitLog`, `CalendarEvent`, `Note`, `NoteTag`, `Conversation`, `Message`, `AgentRun`, `AgentExecution`, `ToolCall`, `ApprovalRequest`, `Notification`, `IntegrationConnection`, `AuditLog` (+ supporting `ProjectMilestone`, `GoalCheckIn`, `NoteTagAssignment`, `NoteLink`, `NotificationPreference`, `PushDevice`). |
-| **Multi-user isolation (`userId` FK)** | Pass | Every personal table holds `user_id` referencing `user_profiles(id)` with `ON DELETE CASCADE` and leading `user_id` indexes. |
-| **Prisma relation disambiguation** | Pass | Named relations applied on `UserProfile <-> Project` (`ProjectOwner`), `UserProfile <-> ProjectMember` (`MemberUser`, `MemberInviter`), `Task <-> Task` (`TaskSubtasks`), and `Message <-> AgentRun` (`TriggerMessage`, `ResponseMessage`). |
-| **Consistent timestamps & types** | Pass | Every model has `createdAt` and `updatedAt` (`@db.Timestamptz(6)`); PKs/FKs consistently use `@db.Uuid`; `HabitLog.localDate` / `GoalCheckIn.localDate` use `@db.Char(10)`. |
-| **Soft-delete integrity** | Pass | `UserProfile`, `Task`, `Project`, `Goal`, `Habit`, `CalendarEvent`, `Note`, `Conversation` include `deletedAt`; `NoteTag` avoids soft delete and `CalendarEvent` external ID uniqueness uses a partial index. |
-| **Sensitive data & AI auditability** | Pass | `IntegrationConnection` uses encrypted token columns; `AgentRun` -> `AgentExecution` -> `ToolCall` <-> `ApprovalRequest` -> `AuditLog` provides end-to-end execution lineage. |
-| **Note on `Task.tags` vs `NoteTag`** | Verified | `Note` uses normalized `NoteTag` + `NoteTagAssignment`; `Task.tags` (`String[]`) is kept lightweight for fast task filtering without extra joins, with option to normalize later if needed. |
+| Check                                  |  Result  | Notes / Verification                                                                                                                                                                                                                                                                                                                                                                       |
+| :------------------------------------- | :------: | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **All 19 requested entities modeled**  |   Pass   | `UserProfile`, `Task`, `Project`, `ProjectMember`, `Goal`, `Habit`, `HabitLog`, `CalendarEvent`, `Note`, `NoteTag`, `Conversation`, `Message`, `AgentRun`, `AgentExecution`, `ToolCall`, `ApprovalRequest`, `Notification`, `IntegrationConnection`, `AuditLog` (+ supporting `ProjectMilestone`, `GoalCheckIn`, `NoteTagAssignment`, `NoteLink`, `NotificationPreference`, `PushDevice`). |
+| **Multi-user isolation (`userId` FK)** |   Pass   | Every personal table holds `user_id` referencing `user_profiles(id)` with `ON DELETE CASCADE` and leading `user_id` indexes.                                                                                                                                                                                                                                                               |
+| **Prisma relation disambiguation**     |   Pass   | Named relations applied on `UserProfile <-> Project` (`ProjectOwner`), `UserProfile <-> ProjectMember` (`MemberUser`, `MemberInviter`), `Task <-> Task` (`TaskSubtasks`), and `Message <-> AgentRun` (`TriggerMessage`, `ResponseMessage`).                                                                                                                                                |
+| **Consistent timestamps & types**      |   Pass   | Every model has `createdAt` and `updatedAt` (`@db.Timestamptz(6)`); PKs/FKs consistently use `@db.Uuid`; `HabitLog.localDate` / `GoalCheckIn.localDate` use `@db.Char(10)`.                                                                                                                                                                                                                |
+| **Soft-delete integrity**              |   Pass   | `UserProfile`, `Task`, `Project`, `Goal`, `Habit`, `CalendarEvent`, `Note`, `Conversation` include `deletedAt`; `NoteTag` avoids soft delete and `CalendarEvent` external ID uniqueness uses a partial index.                                                                                                                                                                              |
+| **Sensitive data & AI auditability**   |   Pass   | `IntegrationConnection` uses encrypted token columns; `AgentRun` -> `AgentExecution` -> `ToolCall` <-> `ApprovalRequest` -> `AuditLog` provides end-to-end execution lineage.                                                                                                                                                                                                              |
+| **Note on `Task.tags` vs `NoteTag`**   | Verified | `Note` uses normalized `NoteTag` + `NoteTagAssignment`; `Task.tags` (`String[]`) is kept lightweight for fast task filtering without extra joins, with option to normalize later if needed.                                                                                                                                                                                                |

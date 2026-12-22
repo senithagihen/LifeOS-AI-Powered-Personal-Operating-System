@@ -18,7 +18,9 @@
 ## 2. AI Integration Architecture (Google Gemini API)
 
 ### 2.1 Gemini Adapter Layer (`packages/ai/src/gemini/`)
+
 All LLM interactions pass through an internal `GeminiClientAdapter` encapsulating `@google/genai` (official Google Gen AI SDK):
+
 - **Model Tiering:**
   - **Fast / Routing Tier (e.g., Gemini Flash):** Intent classification, Orchestrator routing, quick capture parsing, and lightweight daily briefs (`< 1.5s` target).
   - **Reasoning / Planning Tier (e.g., Gemini Pro):** Complex multi-domain planning, weekly review synthesis, and multi-step schedule conflict resolution.
@@ -44,7 +46,7 @@ LifeOS implements a **Hierarchical Orchestrator-Specialist** pattern. Only the *
 ```mermaid
 flowchart TD
     UserPrompt["User Natural-Language Prompt"] --> Orchestrator["Orchestrator Agent (Router & Synthesizer)"]
-    
+
     Orchestrator -->|"Work breakdown"| TaskAgent["Task Agent"]
     Orchestrator -->|"Multi-day strategy & capacity"| PlanningAgent["Planning Agent"]
     Orchestrator -->|"Goals, milestones & habits"| GoalAgent["Goal Agent"]
@@ -96,6 +98,7 @@ sequenceDiagram
 ```
 
 ### 3.3 Orchestration Guardrails & Loop Bounds
+
 - **Max Specialist Dispatches per Turn:** `4` specialist invocations (parallelized when independent, e.g., `KnowledgeAgent` + `CalendarAgent`).
 - **Max Tool Rounds per Agent:** `4` rounds; **Global Turn Cap:** `6` total tool rounds / `30s` execution deadline.
 - **No Unbounded Recursion:** Specialist agents **cannot** invoke other specialist agents directly; if a specialist needs cross-domain data it lacks, it returns a `handoffRequest` to the Orchestrator.
@@ -107,6 +110,7 @@ sequenceDiagram
 Every agent runs statelessly inside `packages/ai/src/agents/` with an explicit `AgentDefinition` contract.
 
 ### 4.1 Orchestrator Agent
+
 - **Responsibility:** Primary entry point and synthesizer. Parses user intent, resolves relative dates using the user's IANA timezone, determines which specialist agents are needed, merges outputs into a coherent user response, and compiles proposed mutations into a single `AIActionPlan`.
 - **Input:** `{ userMessage, conversationWindow[], userProfileSummary (timezone, workingHours), activeScreenContext? }`.
 - **Output:** `{ assistantResponseMarkdown, specialistCalls[], proposedActions[], clarifyingQuestions[] }`.
@@ -117,6 +121,7 @@ Every agent runs statelessly inside `packages/ai/src/agents/` with an explicit `
 - **Handoff Rules:** Routes execution breakdown to `TaskAgent`; multi-step scheduling/capacity balancing to `PlanningAgent`; calendar slot queries/blocks to `CalendarAgent`; goal/habit alignment to `GoalAgent`; note search/drafting to `KnowledgeAgent`; metrics/reviews to `ReviewAgent`.
 
 ### 4.2 Task Agent
+
 - **Responsibility:** Structures actionable work—creating, updating, prioritizing, estimating, breaking down tasks into subtasks, and organizing tasks into projects.
 - **Input:** `{ taskBrief, userTimezone, targetProjectId?, candidateTasks[] }`.
 - **Output:** `{ readInsights, proposedTaskOperations[] (create/update/complete/delete tasks or projects), rationale }`.
@@ -129,6 +134,7 @@ Every agent runs statelessly inside `packages/ai/src/agents/` with an explicit `
 - **Handoff Rules:** Returns estimated task durations to Orchestrator so `CalendarAgent` or `PlanningAgent` can schedule time blocks. Never creates calendar blocks directly.
 
 ### 4.3 Planning Agent
+
 - **Responsibility:** Translates high-level user requests ("Plan my week", "Prepare for exam in 10 days") into realistic multi-day execution plans balancing workload, deadlines, working hours, and energy capacity.
 - **Input:** `{ planningHorizon (startDate, endDate), objective, userWorkingHours, constraints[] }`.
 - **Output:** `{ structuredPlanSummary, phasedMilestones[], proposedTaskOperations[], proposedCalendarOperations[], overloadWarnings[] }`.
@@ -141,6 +147,7 @@ Every agent runs statelessly inside `packages/ai/src/agents/` with an explicit `
 - **Handoff Rules:** Delegates fine-grained task structure to `TaskAgent` (via Orchestrator) and exact slot conflict resolution to `CalendarAgent`.
 
 ### 4.4 Goal Agent
+
 - **Responsibility:** Manages long-term goals, progress check-ins, and recurring habits—linking daily tasks/projects/habits to overarching life goals and coaching on streak consistency.
 - **Input:** `{ goalOrHabitBrief, userLocalDate, userTimezone }`.
 - **Output:** `{ alignmentAnalysis, proposedGoalOperations[], proposedHabitOperations[], coachingAdvice }`.
@@ -153,6 +160,7 @@ Every agent runs statelessly inside `packages/ai/src/agents/` with an explicit `
 - **Handoff Rules:** When a goal needs concrete projects/tasks created, hands back project/task recommendations to Orchestrator for `TaskAgent`; when a habit needs dedicated calendar time, hands back preferred window to `CalendarAgent`.
 
 ### 4.5 Calendar Agent
+
 - **Responsibility:** Owns time-blocking, schedule availability discovery, conflict detection, and rescheduling proposals in the user's IANA timezone.
 - **Input:** `{ schedulingBrief, targetDateRange, durationMinutes?, preferredTimeWindow?, linkedTaskId? }`.
 - **Output:** `{ availableSlots[], conflictReport[], proposedCalendarOperations[] }`.
@@ -165,6 +173,7 @@ Every agent runs statelessly inside `packages/ai/src/agents/` with an explicit `
 - **Handoff Rules:** Returns scheduled block proposals to Orchestrator; never modifies Task statuses or deletes Tasks.
 
 ### 4.6 Knowledge Agent
+
 - **Responsibility:** Searches personal notes, synthesizes answers from user knowledge, drafts structured Markdown notes, and proposes links between notes and tasks/projects/goals.
 - **Input:** `{ queryOrDraftBrief, linkedEntityHint? }`.
 - **Output:** `{ retrievedSources[] (noteId, title, excerpt), synthesizedAnswer, proposedNoteOperations[] }`.
@@ -177,6 +186,7 @@ Every agent runs statelessly inside `packages/ai/src/agents/` with an explicit `
 - **Handoff Rules:** Can extract action items from a note and hand them to Orchestrator for `TaskAgent` to structure into tasks.
 
 ### 4.7 Review Agent
+
 - **Responsibility:** Generates Daily Briefs, Weekly Productivity Reviews, and trend diagnostics by analyzing completed tasks, scheduled vs. actual focus blocks, habit adherence, and goal confidence.
 - **Input:** `{ reviewPeriod (daily | weekly | customRange), userTimezone }`.
 - **Output:** `{ metricsSummary, keyWins[], bottlenecks[], recommendedAdjustments[] }`.
@@ -186,7 +196,7 @@ Every agent runs statelessly inside `packages/ai/src/agents/` with an explicit `
 - **Context Requirements:** Aggregated analytics payload for the period + prior period baseline for comparison.
 - **Permissions:** Strictly `READ_ONLY` across analytics and domain summaries for `ctx.userId`.
 - **Failure Handling:** If the user has sparse/no activity data for the period, produces an encouraging baseline summary noting insufficient data rather than inventing trends.
-- **Handoff Rules:** Passes actionable improvement suggestions (e.g., *"Move 2 overdue tasks to Wednesday morning"*) to Orchestrator so `TaskAgent`/`CalendarAgent` can build an `AIActionPlan` only if requested.
+- **Handoff Rules:** Passes actionable improvement suggestions (e.g., _"Move 2 overdue tasks to Wednesday morning"_) to Orchestrator so `TaskAgent`/`CalendarAgent` can build an `AIActionPlan` only if requested.
 
 ---
 
@@ -194,11 +204,11 @@ Every agent runs statelessly inside `packages/ai/src/agents/` with an explicit `
 
 ### 5.1 Approval Tier Policy
 
-| Tier | Operation Type | Examples | Execution Policy |
-| :---: | :--- | :--- | :--- |
-| **Tier 0** | Read-Only Queries | `tasks.list`, `calendar.find_free_slots`, `notes.search`, `analytics.get_summary` | Auto-executed during agent turn within `ctx.userId` |
-| **Tier 1** | Additive / Low-Risk Writes | `tasks.create`, `calendar.create_block` (non-conflicting), `notes.create`, `habits.log_checkin` | Batched into `AIActionPlan` (`PENDING_APPROVAL`) -> 1-click user **Approve** (Phase 2: optional opt-in auto-approve for single quick captures) |
-| **Tier 2** | Destructive / Overwriting / Bulk | `tasks.delete`, `projects.delete`, `calendar.update_block` (reschedule), `notes.update`, `notes.archive`, bulk status edits | **Always** requires explicit user confirmation displaying exact affected titles/IDs |
+|    Tier    | Operation Type                   | Examples                                                                                                                    | Execution Policy                                                                                                                               |
+| :--------: | :------------------------------- | :-------------------------------------------------------------------------------------------------------------------------- | :--------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Tier 0** | Read-Only Queries                | `tasks.list`, `calendar.find_free_slots`, `notes.search`, `analytics.get_summary`                                           | Auto-executed during agent turn within `ctx.userId`                                                                                            |
+| **Tier 1** | Additive / Low-Risk Writes       | `tasks.create`, `calendar.create_block` (non-conflicting), `notes.create`, `habits.log_checkin`                             | Batched into `AIActionPlan` (`PENDING_APPROVAL`) -> 1-click user **Approve** (Phase 2: optional opt-in auto-approve for single quick captures) |
+| **Tier 2** | Destructive / Overwriting / Bulk | `tasks.delete`, `projects.delete`, `calendar.update_block` (reschedule), `notes.update`, `notes.archive`, bulk status edits | **Always** requires explicit user confirmation displaying exact affected titles/IDs                                                            |
 
 ### 5.2 `AIActionPlan` State Machine
 
@@ -235,14 +245,15 @@ flowchart LR
 - **Phase 3 Upgrade Path:** Because tool schemas and protocol messages are standard MCP, external MCP servers (e.g., GitHub, Notion, Google Drive) or standalone LifeOS MCP servers over `Streamable HTTP` / `stdio` can plug into the same MCP Client Host in `packages/ai`.
 
 ### 6.2 `ExecutionContext` Propagation & Enforcement
+
 - Every MCP tool call receives a trusted server-side `ExecutionContext` (never populated from LLM arguments):
   ```ts
   interface MCPExecutionContext {
-    userId: string;          // Verified from Clerk JWT
-    userTimezone: string;    // User IANA timezone
-    requestId: string;       // HTTP correlation ID
-    aiRunId: string;         // AI trace ID
-    agentName: AgentName;    // Calling logical agent
+    userId: string; // Verified from Clerk JWT
+    userTimezone: string; // User IANA timezone
+    requestId: string; // HTTP correlation ID
+    aiRunId: string; // AI trace ID
+    agentName: AgentName; // Calling logical agent
     approvedPlanId?: string; // Required for Tier 1 / Tier 2 writes
   }
   ```

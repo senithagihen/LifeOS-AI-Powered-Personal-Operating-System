@@ -11,6 +11,7 @@
 LifeOS is designed as a **cross-platform client-server platform** backed by a **Node.js + Express Modular Monolith**, **PostgreSQL (via Prisma ORM)**, **Clerk** for authentication, **Google Gemini API** for LLM reasoning, and **Model Context Protocol (MCP)** for standardized, user-authorized tool execution.
 
 ### Architectural Tenets
+
 1. **Modular Monolith Backend:** All domain logic resides inside one deployable Express application organized into strictly isolated domain modules (`tasks`, `projects`, `calendar`, `goals`, `habits`, `notes`, `notifications`, `analytics`, `ai`), avoiding premature microservices overhead while preserving clean module boundaries.
 2. **Strict Separation of AI & Persistence:** AI agents never import Prisma or execute raw SQL. Every read and write performed by an agent flows through **MCP tools**, which invoke **authorized backend domain services** carrying the verified user's context.
 3. **Human-in-the-Loop Safety:** Read operations execute immediately within user scope; sensitive or state-changing agent operations require explicit user confirmation via a persisted `AIActionPlan`.
@@ -29,7 +30,7 @@ flowchart TD
         AuthMW["Clerk JWT Auth & Context Middleware"]
         RateLimit["Rate Limiter & Request Logger"]
         RestAPI["REST Controllers + SSE Stream Endpoint"]
-        
+
         subgraph DomainServices["Domain Service Modules"]
             TaskSvc["Tasks & Projects Service"]
             CalSvc["Calendar Service"]
@@ -117,6 +118,7 @@ flowchart LR
 > **Dependency Boundary Rule:** `packages/ai` and `packages/mcp` **must never depend on `packages/db`**. `packages/mcp` defines abstract `ServicePorts` (TypeScript interfaces) injected at runtime by `apps/api`, guaranteeing that agents and MCP tools can never bypass backend service authorization.
 
 ### 2.3 Turborepo Pipeline (`turbo.json`)
+
 - `db:generate` -> runs before `typecheck`, `build`, `dev` in `packages/db` and `apps/api`.
 - `build` -> depends on `^build` (`packages/shared` -> `packages/mcp` / `packages/ai` / `packages/db` -> `apps/*`).
 - `lint` & `typecheck` -> parallelized across all workspaces with remote/local caching.
@@ -127,6 +129,7 @@ flowchart LR
 ## 3. Frontend Architecture (`Next.js` + TypeScript)
 
 ### 3.1 Core Stack & App Router Structure
+
 - **Framework:** `Next.js` (App Router) with React Server Components (RSC) where appropriate and interactive Client Components for rich scheduling/Kanban/chat UX.
 - **Authentication:** `@clerk/nextjs` middleware (`clerkMiddleware`) protecting `(app)` routes, passing Clerk session tokens to client API calls.
 - **Data Fetching & State:**
@@ -135,6 +138,7 @@ flowchart LR
   - **React Hook Form + `@hookform/resolvers/zod`** consuming schemas directly from `@lifeos/shared`.
 
 ### 3.2 Route & Module Organization (`apps/web/src/`)
+
 - `app/(auth)/` — Clerk sign-in / sign-up pages.
 - `app/(app)/dashboard/` — Unified Today command center + Quick Capture + AI Daily Brief.
 - `app/(app)/tasks/` — Inbox, Today, Upcoming, Filters, Task Detail Drawer.
@@ -148,6 +152,7 @@ flowchart LR
 - `app/(app)/settings/` — Timezone, working hours, notification preferences, data export, account deletion.
 
 ### 3.3 SSE Streaming & Optimistic Synchronization
+
 - The AI Assistant panel connects to `POST /api/ai/conversations/:id/messages/stream` via `fetch` `ReadableStream` (allowing `Authorization: Bearer <token>` headers, unlike native `EventSource`).
 - When an `AIActionPlan` is approved (`POST /api/ai/plans/:planId/approve`), TanStack Query invalidates affected domain query keys (`['tasks']`, `['calendar']`, `['projects']`, `['dashboard']`) so the UI reflects changes immediately.
 
@@ -156,6 +161,7 @@ flowchart LR
 ## 4. Mobile Architecture (`Expo React Native` + TypeScript)
 
 ### 4.1 Core Stack & Navigation
+
 - **Framework:** `Expo` (managed workflow with Expo Dev Client support) + `Expo Router` (file-based navigation: Auth Stack, Onboarding, Bottom Tabs for `Today`, `Tasks`, `Calendar`, `Habits`, `Assistant`, plus Stack screens for `Projects`, `Goals`, `Notes`, `Analytics`, `Notifications`, `Settings`).
 - **Authentication:** `@clerk/clerk-expo` configured with `expo-secure-store` token cache (never unencrypted `AsyncStorage`).
 - **Data Fetching & Persistence:**
@@ -164,6 +170,7 @@ flowchart LR
 - **Push Notifications:** `expo-notifications` registers the device's `ExpoPushToken` with `POST /api/notifications/devices`, handles foreground banners, and routes deep-link taps (`lifeos://tasks/:id`, `lifeos://calendar`) via Expo Router.
 
 ### 4.2 Windows + `pnpm` Monorepo Metro Configuration
+
 - Configure `apps/mobile/metro.config.js` to watch the monorepo root (`watchFolders`) and resolve `packages/shared` cleanly.
 - Enforce compatible React/React Native hoisting rules in `.npmrc` (e.g., `node-linker=hoisted` or strict `public-hoist-pattern` for Metro compatibility if required during Phase 0 validation).
 
@@ -196,17 +203,21 @@ apps/api/src/
 ```
 
 ### 5.2 Module Boundary Rules
+
 Each module follows a strict internal 3-layer pattern:
+
 1. **`*.routes.ts` / `*.controller.ts`:** HTTP transport, request validation (`packages/shared` Zod schemas), extracting `req.userId`, formatting response envelopes.
 2. **`*.service.ts`:** Business rules, authorization assertions (`where: { userId }`), Prisma transactions, and emitting internal domain events. **This is the sole public API of a module.**
 3. **`*.repository.ts` (optional for complex queries):** Encapsulates Prisma queries and FTS SQL.
 
 **Cross-Module Communication Rules:**
+
 - Module A **may** call Module B's exported `Service` interface (e.g., `ProjectsService` reading `TasksService` or `CalendarService` validating a linked `taskId`).
 - Module A **must never** directly query another module's core tables with ad-hoc mutations or import internal helpers.
 - Cross-cutting side effects (e.g., `Task` completed -> update `Analytics` or clear pending reminder) use a lightweight typed in-process `DomainEventBus` or transactional helper.
 
 ### 5.3 Background Worker (`worker.ts`)
+
 - Runs scheduled ticks (e.g., every 60 seconds in MVP via `node-cron` or DB-backed job polling with advisory locks):
   - Evaluates upcoming `CalendarBlock` and `Task` reminders against `NotificationPreference` and quiet hours.
   - Sends due notifications to in-app store and Expo Push API.
@@ -218,20 +229,22 @@ Each module follows a strict internal 3-layer pattern:
 ## 6. Error Handling Architecture
 
 ### 6.1 Centralized Error Hierarchy
+
 All backend errors extend a base `AppError` class with deterministic HTTP status codes and machine-readable error codes:
 
-| Error Class | HTTP Status | Error Code | Typical Cause |
-| :--- | :---: | :--- | :--- |
-| `ValidationError` | `400` | `VALIDATION_ERROR` | Zod schema failure (returns field-level `issues[]`) |
-| `UnauthorizedError` | `401` | `UNAUTHORIZED` | Missing/invalid/expired Clerk JWT |
-| `ForbiddenError` | `403` | `FORBIDDEN` | Insufficient role or invalid approval token |
-| `NotFoundError` | `404` | `NOT_FOUND` | Missing resource or cross-tenant IDOR access |
-| `ConflictError` | `409` | `CONFLICT` | Idempotency collision or expired `AIActionPlan` |
-| `RateLimitError` | `429` | `RATE_LIMITED` | API or Gemini daily quota exceeded |
-| `ExternalServiceError` | `502`/`503` | `AI_UNAVAILABLE` | Gemini API timeout/outage (includes `retryable: true`) |
-| `InternalError` | `500` | `INTERNAL_ERROR` | Unexpected bug (stack hidden in production) |
+| Error Class            | HTTP Status | Error Code         | Typical Cause                                          |
+| :--------------------- | :---------: | :----------------- | :----------------------------------------------------- |
+| `ValidationError`      |    `400`    | `VALIDATION_ERROR` | Zod schema failure (returns field-level `issues[]`)    |
+| `UnauthorizedError`    |    `401`    | `UNAUTHORIZED`     | Missing/invalid/expired Clerk JWT                      |
+| `ForbiddenError`       |    `403`    | `FORBIDDEN`        | Insufficient role or invalid approval token            |
+| `NotFoundError`        |    `404`    | `NOT_FOUND`        | Missing resource or cross-tenant IDOR access           |
+| `ConflictError`        |    `409`    | `CONFLICT`         | Idempotency collision or expired `AIActionPlan`        |
+| `RateLimitError`       |    `429`    | `RATE_LIMITED`     | API or Gemini daily quota exceeded                     |
+| `ExternalServiceError` | `502`/`503` | `AI_UNAVAILABLE`   | Gemini API timeout/outage (includes `retryable: true`) |
+| `InternalError`        |    `500`    | `INTERNAL_ERROR`   | Unexpected bug (stack hidden in production)            |
 
 ### 6.2 Standard JSON Error Envelope
+
 ```json
 {
   "error": {
@@ -242,6 +255,7 @@ All backend errors extend a base `AppError` class with deterministic HTTP status
   }
 }
 ```
+
 - **Prisma Error Translation:** `P2002` (unique constraint) -> `409 Conflict`; `P2025` (record not found) -> `404 Not Found`.
 - **Client Handling:** Web and Mobile wrap API calls in a typed `ApiClient` that surfaces field errors on forms, triggers Clerk token refresh on `401`, and renders React Error Boundaries for unexpected UI crashes.
 
@@ -263,14 +277,14 @@ All backend errors extend a base `AppError` class with deterministic HTTP status
 
 ## 8. Testing Strategy
 
-| Layer | Scope | Tooling | Key Assertions |
-| :--- | :--- | :--- | :--- |
-| **Unit Tests** | Shared Zod schemas, streak math (`habits`), overlap/free-slot math (`calendar`), error mappers | `Vitest` | Timezone edge cases (DST, midnight), streak continuity, validation boundaries |
-| **Service & DB Integration** | Express modules + Prisma against a real test PostgreSQL container | `Vitest` + `Supertest` + Docker PG | Tenant isolation (`IDOR`), transactional rollbacks, FTS search, constraints |
-| **MCP & AI Governance Tests** | Tool schemas, `ExecutionContext` enforcement, `AIActionPlan` approval & idempotency | `Vitest` + Mocked Gemini Adapter | Agents cannot mutate without approved plan; prompt injection fails safely; hop cap enforced |
-| **AI Evaluation Suite (Offline)** | Prompt/routing quality across canonical user requests | Golden prompt fixtures + Mock/Staging Gemini | Correct agent routing, valid tool argument extraction, timezone resolution |
-| **Web E2E Tests** | Critical flows (Auth, Dashboard, Task/Project Kanban, AI Plan Approve) | `Playwright` | End-to-end UI + API + DB persistence |
-| **Mobile Smoke & Component** | Screens, optimistic check-ins, navigation | `Jest` / React Native Testing Library + Maestro (Phase 2) | Habit 1-tap update, token storage abstraction |
+| Layer                             | Scope                                                                                          | Tooling                                                   | Key Assertions                                                                              |
+| :-------------------------------- | :--------------------------------------------------------------------------------------------- | :-------------------------------------------------------- | :------------------------------------------------------------------------------------------ |
+| **Unit Tests**                    | Shared Zod schemas, streak math (`habits`), overlap/free-slot math (`calendar`), error mappers | `Vitest`                                                  | Timezone edge cases (DST, midnight), streak continuity, validation boundaries               |
+| **Service & DB Integration**      | Express modules + Prisma against a real test PostgreSQL container                              | `Vitest` + `Supertest` + Docker PG                        | Tenant isolation (`IDOR`), transactional rollbacks, FTS search, constraints                 |
+| **MCP & AI Governance Tests**     | Tool schemas, `ExecutionContext` enforcement, `AIActionPlan` approval & idempotency            | `Vitest` + Mocked Gemini Adapter                          | Agents cannot mutate without approved plan; prompt injection fails safely; hop cap enforced |
+| **AI Evaluation Suite (Offline)** | Prompt/routing quality across canonical user requests                                          | Golden prompt fixtures + Mock/Staging Gemini              | Correct agent routing, valid tool argument extraction, timezone resolution                  |
+| **Web E2E Tests**                 | Critical flows (Auth, Dashboard, Task/Project Kanban, AI Plan Approve)                         | `Playwright`                                              | End-to-end UI + API + DB persistence                                                        |
+| **Mobile Smoke & Component**      | Screens, optimistic check-ins, navigation                                                      | `Jest` / React Native Testing Library + Maestro (Phase 2) | Habit 1-tap update, token storage abstraction                                               |
 
 ---
 
