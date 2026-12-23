@@ -8,6 +8,7 @@ export * from "./schemas/habit.schema.js";
 export * from "./schemas/mcp.schema.js";
 export * from "./schemas/note.schema.js";
 export * from "./schemas/notification.schema.js";
+export * from "./schemas/observability.schema.js";
 export * from "./schemas/project.schema.js";
 export * from "./schemas/task.schema.js";
 export * from "./schemas/tools.schema.js";

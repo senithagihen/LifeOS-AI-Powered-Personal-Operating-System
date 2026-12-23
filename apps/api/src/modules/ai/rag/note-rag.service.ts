@@ -2,6 +2,7 @@ import {
   chunkMarkdownDocument,
   computeLexicalOverlap,
   cosineSimilarity,
+  hashActorId,
   tokenizeSearchTerms,
   type AiEmbeddingProvider,
   type KnowledgeChunkContextCandidate,
@@ -77,7 +78,7 @@ export class NoteRagService {
         this.logger.warn(
           {
             event: "rag.embedding.fallback_lexical",
-            userId: note.userId,
+            actorHash: hashActorId(note.userId),
             noteId: note.id,
             errorName: error instanceof Error ? error.name : "Unknown",
           },

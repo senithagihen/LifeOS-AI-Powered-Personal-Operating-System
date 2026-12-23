@@ -1,7 +1,10 @@
 import {
+  AiExecutionTracer,
   buildLifeOsPolicyHeader,
   buildSystemInstructionFromContextXml,
   createDeterministicExecutionPlan,
+  estimateModelCostUsd,
+  hashActorId,
   resolveActionPlanConflicts,
   sanitizeUserDataFence,
   type AiTextProvider,
@@ -26,6 +29,7 @@ import { NotFoundError, ServiceUnavailableError } from "../../../utils/errors.js
 import { formatLocalDate } from "../../../utils/timezone.js";
 import type { AiRepositoryPort } from "../ai.repository.js";
 import type { ContextRetrieverService } from "../context/context-retriever.service.js";
+import { AiRunTraceStore, createPinoTraceSink } from "../observability/trace-store.js";
 import type { ToolExecutorService } from "../tools/tool-executor.service.js";
 import type { AgentOrchestratorRepositoryPort } from "./agent-orchestrator.repository.js";
 import type { SpecialistAgentsRunner } from "./specialist-agents.runner.js";
@@ -43,6 +47,7 @@ export interface OrchestratorContextBundle {
   systemInstruction: string;
   contextTelemetry?: AiContextTelemetry;
   startedAt: number;
+  tracer?: AiExecutionTracer;
   abortSignal?: AbortSignal;
 }
 
@@ -57,6 +62,7 @@ export class MultiAgentOrchestratorService {
     private readonly aiProvider: AiTextProvider,
     private readonly logger: Logger,
     private readonly contextRetriever?: ContextRetrieverService,
+    private readonly traceStore: AiRunTraceStore = new AiRunTraceStore(),
   ) {}
 
   /**
@@ -120,6 +126,23 @@ export class MultiAgentOrchestratorService {
     }, DEFAULT_ORCHESTRATOR_DEADLINE_MS);
 
     const targetModel = this.aiProvider.resolveModel(input.modelTier);
+    const tracer =
+      bundle.tracer ??
+      new AiExecutionTracer({
+        userId: actor.userId,
+        traceId: requestId,
+        runId,
+        sinks: [createPinoTraceSink(this.logger)],
+      });
+    const rootSpan = tracer.startSpan({
+      kind: "AI_REQUEST",
+      name: "ai.orchestrate",
+      model: targetModel,
+      attributes: {
+        orchestrationMode: input.orchestrationMode,
+        modelTier: input.modelTier,
+      },
+    });
     const orchExecution = await this.orchRepo.createAgentExecutionStep({
       agentRunId: runId,
       userId: actor.userId,
@@ -168,6 +191,16 @@ export class MultiAgentOrchestratorService {
           durationMs,
           status: "COMPLETED",
         });
+
+        tracer.endSpan(rootSpan, {
+          status: "OK",
+          attributes: {
+            complexity: executionPlan.complexity,
+            requiresClarification: true,
+            questionCount: executionPlan.clarifyingQuestions.length,
+          },
+        });
+        this.traceStore.save(actor.userId, tracer.getSummary(runId));
 
         return {
           conversationId,
@@ -232,6 +265,25 @@ export class MultiAgentOrchestratorService {
           const { executionRecord, output } = settled.value;
           agentExecutions.push(executionRecord);
           specialistOutputs.push(output);
+          tracer.recordSpan({
+            kind: "AGENT_HANDOFF",
+            name: `agent.handoff.${output.agentName}`,
+            parentSpanId: rootSpan.spanId,
+            model: executionRecord.modelName,
+            durationMs: executionRecord.durationMs ?? 0,
+            status:
+              output.status === "TIMED_OUT"
+                ? "TIMED_OUT"
+                : output.status === "FAILED"
+                  ? "ERROR"
+                  : "OK",
+            attributes: {
+              phase: "PARALLEL_GATHER",
+              agentName: output.agentName,
+              proposedActionCount: output.proposedActions.length,
+              conflictCount: output.conflicts.length,
+            },
+          });
 
           if (output.status === "FAILED" || output.status === "TIMED_OUT") {
             partialFailures.push({
@@ -278,6 +330,25 @@ export class MultiAgentOrchestratorService {
         });
         agentExecutions.push(outcome.executionRecord);
         specialistOutputs.push(outcome.output);
+        tracer.recordSpan({
+          kind: "AGENT_HANDOFF",
+          name: `agent.handoff.${outcome.output.agentName}`,
+          parentSpanId: rootSpan.spanId,
+          model: outcome.executionRecord.modelName,
+          durationMs: outcome.executionRecord.durationMs ?? 0,
+          status:
+            outcome.output.status === "TIMED_OUT"
+              ? "TIMED_OUT"
+              : outcome.output.status === "FAILED"
+                ? "ERROR"
+                : "OK",
+          attributes: {
+            phase: "SYNTHESIS",
+            agentName: outcome.output.agentName,
+            proposedActionCount: outcome.output.proposedActions.length,
+            conflictCount: outcome.output.conflicts.length,
+          },
+        });
         if (outcome.output.status === "FAILED" || outcome.output.status === "TIMED_OUT") {
           partialFailures.push({
             agentName: outcome.output.agentName,
@@ -296,6 +367,18 @@ export class MultiAgentOrchestratorService {
         existingEvents,
         availableFreeSlots,
       });
+      tracer.recordSpan({
+        kind: "CONFLICT_RESOLUTION",
+        name: "orchestrator.conflict_resolution",
+        parentSpanId: rootSpan.spanId,
+        durationMs: 0,
+        status: "OK",
+        attributes: {
+          inputProposals: allProposals.length,
+          resolvedProposals: conflictResult.resolvedActions.length,
+          conflictsDetected: conflictResult.conflicts.length,
+        },
+      });
 
       // Step 8: Stage conflict-free state-changing proposals for explicit user approval (NEVER execute prematurely)
       let pendingApproval: ApprovalRequestDto | null = null;
@@ -312,6 +395,17 @@ export class MultiAgentOrchestratorService {
         });
         pendingApproval = staged.approval;
         stagedToolCalls = staged.toolCalls;
+        tracer.recordSpan({
+          kind: "APPROVAL_GATE",
+          name: "orchestrator.approval_gate",
+          parentSpanId: rootSpan.spanId,
+          durationMs: 0,
+          status: pendingApproval ? "AWAITING_APPROVAL" : "OK",
+          attributes: {
+            stagedActionCount: pendingApproval?.actions.length ?? 0,
+            approvalId: pendingApproval?.id ?? null,
+          },
+        });
       }
 
       // Step 9: Single bounded Gemini synthesis call grounded strictly in verified outputs & pending approvals
@@ -327,6 +421,12 @@ export class MultiAgentOrchestratorService {
         toolsEnabled: true,
       })}\n\n${orchestrationContextBlock}`;
 
+      const synthesisSpan = tracer.startSpan({
+        kind: "LLM_CALL",
+        name: "orchestrator.synthesis",
+        parentSpanId: rootSpan.spanId,
+        model: targetModel,
+      });
       const generated = await this.aiProvider.generateText({
         modelTier: input.modelTier,
         systemInstruction: synthesisInstruction,
@@ -335,6 +435,11 @@ export class MultiAgentOrchestratorService {
         temperature: input.temperature,
         maxOutputTokens: Math.min(input.maxOutputTokens ?? 1800, executionPlan.tokenBudget),
         abortSignal: runController.signal,
+      });
+      tracer.endSpan(synthesisSpan, {
+        status: "OK",
+        model: generated.model,
+        usage: generated.usage,
       });
 
       // Step 10: Persist assistant message, finish ORCHESTRATOR execution, and update AgentRun
@@ -383,18 +488,34 @@ export class MultiAgentOrchestratorService {
 
       const runDetail = await this.orchRepo.getAgentRunDetail(actor.userId, runId);
 
+      tracer.endSpan(rootSpan, {
+        status: pendingApproval ? "AWAITING_APPROVAL" : "OK",
+        model: generated.model,
+        attributes: {
+          complexity: executionPlan.complexity,
+          delegatedCount: executionPlan.steps.length,
+          conflictsResolved: conflictResult.conflicts.length,
+          partialFailureCount: partialFailures.length,
+        },
+      });
+      this.traceStore.save(actor.userId, tracer.getSummary(runId));
+
       this.logger.info(
         {
           event: "ai.orchestration.completed",
           requestId,
+          traceId: tracer.traceId,
           aiRunId: runId,
-          userId: actor.userId,
+          actorHash: hashActorId(actor.userId),
           conversationId,
           complexity: executionPlan.complexity,
           delegatedAgents: executionPlan.steps.map((s) => s.agentName),
           stagedApprovalId: pendingApproval?.id ?? null,
           conflictsResolved: conflictResult.conflicts.length,
           partialFailureCount: partialFailures.length,
+          promptTokens: generated.usage.promptTokens,
+          completionTokens: generated.usage.completionTokens,
+          estimatedCostUsd: estimateModelCostUsd(generated.model, generated.usage),
           durationMs,
         },
         "Multi-agent orchestration completed",
@@ -429,6 +550,14 @@ export class MultiAgentOrchestratorService {
         durationMs,
         errorMessage: errMsg,
       });
+
+      tracer.endSpan(rootSpan, {
+        status: isCancelled ? "CANCELLED" : "ERROR",
+        attributes: {
+          errorCode: isCancelled ? "RUN_CANCELLED" : "ORCHESTRATION_FAILED",
+        },
+      });
+      this.traceStore.save(actor.userId, tracer.getSummary(runId));
 
       if (isCancelled) {
         await this.orchRepo.markAgentRunCancelled(actor.userId, runId, durationMs);

@@ -232,6 +232,17 @@ export class AiController {
     }
   };
 
+  getRunTrace = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const actor = getAuthenticatedContext(req);
+      const params = getValidatedParams<RunIdParams>(req);
+      const trace = await this.aiService.getRunTrace(actor, params.runId);
+      sendSuccess(res, req, trace, 200);
+    } catch (error) {
+      next(error);
+    }
+  };
+
   cancelRun = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
       const actor = getAuthenticatedContext(req);

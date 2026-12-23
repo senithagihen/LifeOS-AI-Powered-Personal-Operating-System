@@ -41,6 +41,7 @@ import {
 } from "./modules/ai/agents/agent-orchestrator.repository.js";
 import { MultiAgentOrchestratorService } from "./modules/ai/agents/multi-agent-orchestrator.service.js";
 import { SpecialistAgentsRunner } from "./modules/ai/agents/specialist-agents.runner.js";
+import { AiRunTraceStore } from "./modules/ai/observability/trace-store.js";
 import {
   ToolExecutionRepository,
   type ToolExecutionRepositoryPort,
@@ -216,6 +217,7 @@ export function createApp(deps: CreateAppDeps = {}): Express {
     analyticsService,
     noteRagService,
   });
+  const aiTraceStore = new AiRunTraceStore();
   const orchestratorService = new MultiAgentOrchestratorService(
     aiRepo,
     orchRepo,
@@ -224,6 +226,7 @@ export function createApp(deps: CreateAppDeps = {}): Express {
     aiProvider,
     logger,
     contextRetrieverService,
+    aiTraceStore,
   );
   const aiService = new AiService(
     aiRepo,
@@ -233,6 +236,7 @@ export function createApp(deps: CreateAppDeps = {}): Express {
     noteRagService,
     toolExecutorService,
     orchestratorService,
+    aiTraceStore,
   );
 
   const healthController = new HealthController(healthService);

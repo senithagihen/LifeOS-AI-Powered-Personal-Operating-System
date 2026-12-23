@@ -83,6 +83,11 @@ export function createAiRouter(
     validateRequest({ params: RunIdParamsSchema }),
     controller.getRunDetail,
   );
+  router.get(
+    "/runs/:runId/trace",
+    validateRequest({ params: RunIdParamsSchema }),
+    controller.getRunTrace,
+  );
   router.post(
     "/runs/:runId/cancel",
     aiRateLimiter,

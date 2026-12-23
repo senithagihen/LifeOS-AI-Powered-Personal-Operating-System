@@ -8,6 +8,7 @@ import {
   AiMessageDtoSchema,
   AiReindexNotesDtoSchema,
   AiReindexNotesRequestSchema,
+  AiRunTraceSummaryDtoSchema,
   ApprovalDecisionRequestSchema,
   ApprovalIdParamsSchema,
   ApprovalRequestDtoSchema,
@@ -34,6 +35,7 @@ export function registerAiOpenApi(registry: OpenApiRegistry): void {
   registry.registerSchema("ApprovalDecisionRequest", ApprovalDecisionRequestSchema);
   registry.registerSchema("ToolCallRecord", ToolCallRecordDtoSchema);
   registry.registerSchema("AgentRunDetail", AgentRunDetailDtoSchema);
+  registry.registerSchema("AiRunTraceSummary", AiRunTraceSummaryDtoSchema);
 
   registry.registerEndpoint({
     method: "post",
@@ -179,6 +181,19 @@ export function registerAiOpenApi(registry: OpenApiRegistry): void {
     responses: {
       200: { description: "Detailed agent run execution trace", schema: AgentRunDetailDtoSchema },
       404: { description: "Agent run not found" },
+    },
+  });
+
+  registry.registerEndpoint({
+    method: "get",
+    path: "/ai/runs/{runId}/trace",
+    tags: ["AI Assistant"],
+    summary:
+      "Inspect privacy-sanitized execution trace spans, handoffs, latency, and cost for an owned run",
+    paramsSchema: RunIdParamsSchema,
+    responses: {
+      200: { description: "Privacy-safe AI run trace summary", schema: AiRunTraceSummaryDtoSchema },
+      404: { description: "Agent run trace not found" },
     },
   });
 

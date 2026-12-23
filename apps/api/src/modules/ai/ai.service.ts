@@ -1,8 +1,10 @@
 import {
+  AiExecutionTracer,
   AiProviderError,
   buildLifeOsSystemInstruction,
   buildSystemInstructionFromContextXml,
   createDeterministicExecutionPlan,
+  estimateModelCostUsd,
   GeminiToolOrchestrator,
   partitionConversationTurns,
   summarizeConversationHistory,
@@ -19,6 +21,8 @@ import type {
   AiConversationDto,
   AiMessageDto,
   AiReindexNotesDto,
+  AiRunTraceSummaryDto,
+  AiTraceSpanStatus,
   ApprovalDecisionRequest,
   ApprovalRequestDto,
   ListApprovalsQuery,
@@ -32,6 +36,7 @@ import { NotFoundError, RateLimitError, ServiceUnavailableError } from "../../ut
 import type { MultiAgentOrchestratorService } from "./agents/multi-agent-orchestrator.service.js";
 import type { AiRepositoryPort } from "./ai.repository.js";
 import type { ContextRetrieverService } from "./context/context-retriever.service.js";
+import { AiRunTraceStore, createPinoTraceSink } from "./observability/trace-store.js";
 import type { NoteRagService } from "./rag/note-rag.service.js";
 import type { ToolExecutorService } from "./tools/tool-executor.service.js";
 
@@ -84,6 +89,19 @@ function mapProviderFailure(error: unknown): {
   };
 }
 
+function mapToolStatusToSpanStatus(status: ToolCallRecordDto["status"]): AiTraceSpanStatus {
+  switch (status) {
+    case "REJECTED":
+      return "BLOCKED";
+    case "FAILED":
+      return "ERROR";
+    case "PROPOSED":
+      return "AWAITING_APPROVAL";
+    default:
+      return "OK";
+  }
+}
+
 export interface StreamChatCallbacks {
   onStatus: (status: string) => void;
   onDelta: (delta: string) => void;
@@ -100,6 +118,7 @@ export class AiService {
     private readonly noteRagService?: NoteRagService,
     private readonly toolExecutor?: ToolExecutorService,
     private readonly orchestrator?: MultiAgentOrchestratorService,
+    private readonly traceStore: AiRunTraceStore = new AiRunTraceStore(),
   ) {}
 
   async listConversations(
@@ -237,6 +256,51 @@ export class AiService {
     return detail;
   }
 
+  async getRunTrace(actor: AuthenticatedUserContext, runId: string): Promise<AiRunTraceSummaryDto> {
+    const cached = this.traceStore.getForUser(actor.userId, runId);
+    if (cached) {
+      return cached;
+    }
+    if (!this.orchestrator) {
+      throw new NotFoundError("Agent run trace not found");
+    }
+    const detail = await this.orchestrator.getRunDetail(actor, runId);
+    if (!detail) {
+      throw new NotFoundError("Agent run trace not found");
+    }
+    const tracer = new AiExecutionTracer({
+      userId: actor.userId,
+      traceId: detail.run.id,
+      runId: detail.run.id,
+    });
+    for (const step of detail.agentExecutions) {
+      tracer.recordSpan({
+        kind: step.agentName === "ORCHESTRATOR" ? "AI_REQUEST" : "AGENT_HANDOFF",
+        name:
+          step.agentName === "ORCHESTRATOR" ? "ai.orchestrate" : `agent.handoff.${step.agentName}`,
+        model: step.modelName,
+        durationMs: step.durationMs ?? 0,
+        status:
+          step.status === "TIMED_OUT" ? "TIMED_OUT" : step.status === "FAILED" ? "ERROR" : "OK",
+        usage: {
+          promptTokens: step.promptTokens,
+          completionTokens: step.completionTokens,
+          totalTokens: step.promptTokens + step.completionTokens,
+        },
+      });
+    }
+    for (const tool of detail.toolCalls) {
+      tracer.recordSpan({
+        kind: "TOOL_CALL",
+        name: `tool.${tool.toolName}`,
+        durationMs: tool.durationMs ?? 0,
+        status: mapToolStatusToSpanStatus(tool.status),
+        attributes: { approvalTier: tool.approvalTier, toolName: tool.toolName },
+      });
+    }
+    return tracer.getSummary(detail.run.id);
+  }
+
   async cancelRun(actor: AuthenticatedUserContext, runId: string): Promise<AgentRunDetailDto> {
     if (!this.orchestrator) {
       throw new ServiceUnavailableError(
@@ -312,6 +376,13 @@ export class AiService {
       intentSummary: `chat:${input.modelTier}`,
     });
 
+    const tracer = new AiExecutionTracer({
+      userId: actor.userId,
+      traceId: requestId,
+      runId,
+      sinks: [createPinoTraceSink(this.logger)],
+    });
+
     const toolsEnabled =
       input.enableTools !== false &&
       Boolean(this.toolExecutor) &&
@@ -321,6 +392,10 @@ export class AiService {
     let contextTelemetry: AiContextTelemetry | undefined;
 
     if (this.contextRetriever) {
+      const ctxSpan = tracer.startSpan({
+        kind: "CONTEXT_RETRIEVAL",
+        name: "ai.context.retrieve",
+      });
       const assembled = await this.contextRetriever.buildContextForUser({
         actor,
         query: input.message,
@@ -332,6 +407,16 @@ export class AiService {
         toolsEnabled,
       });
       contextTelemetry = assembled.telemetry;
+      tracer.endSpan(ctxSpan, {
+        status: "OK",
+        attributes: {
+          estimatedContextTokens: contextTelemetry.estimatedContextTokens,
+          includedTasks: contextTelemetry.includedTasks,
+          includedEvents: contextTelemetry.includedEvents,
+          includedNoteChunks: contextTelemetry.includedNoteChunks,
+          summarizedHistoryTurns: contextTelemetry.summarizedHistoryTurns,
+        },
+      });
     } else {
       const contextSummary = await this.aiRepo.fetchUserContextSummary(
         actor.userId,
@@ -349,6 +434,7 @@ export class AiService {
       toolsEnabled,
       systemInstruction,
       contextTelemetry,
+      tracer,
       startedAt: Date.now(),
     };
   }
@@ -368,6 +454,7 @@ export class AiService {
       toolsEnabled,
       systemInstruction,
       contextTelemetry,
+      tracer,
       startedAt,
     } = await this.prepareTurn(actor, input, requestId);
 
@@ -389,6 +476,7 @@ export class AiService {
             systemInstruction,
             contextTelemetry,
             startedAt,
+            tracer,
             abortSignal,
           });
         } catch (error) {
@@ -401,6 +489,17 @@ export class AiService {
       }
     }
 
+    const rootSpan = tracer.startSpan({
+      kind: "AI_REQUEST",
+      name: "ai.chat",
+      model: targetModel,
+      attributes: {
+        modelTier: input.modelTier,
+        toolsEnabled,
+        orchestrationMode: input.orchestrationMode,
+      },
+    });
+
     try {
       let generatedContent: string;
       let resolvedModel: string;
@@ -409,6 +508,12 @@ export class AiService {
       let pendingApproval: ApprovalRequestDto | null = null;
 
       if (toolsEnabled && this.toolExecutor) {
+        const loopSpan = tracer.startSpan({
+          kind: "LLM_CALL",
+          name: "ai.tool_loop",
+          parentSpanId: rootSpan.spanId,
+          model: targetModel,
+        });
         const orchestrator = new GeminiToolOrchestrator(
           this.aiProvider,
           this.toolExecutor.createTurnDispatcher(targetModel, input.message),
@@ -439,7 +544,29 @@ export class AiService {
         usage = loopResult.usage;
         toolExecutions = loopResult.toolExecutions;
         pendingApproval = loopResult.pendingApproval;
+        tracer.endSpan(loopSpan, {
+          status: "OK",
+          model: resolvedModel,
+          usage,
+          attributes: { roundsExecuted: loopResult.roundsExecuted },
+        });
+        for (const tc of toolExecutions) {
+          tracer.recordSpan({
+            kind: "TOOL_CALL",
+            name: `tool.${tc.toolName}`,
+            parentSpanId: rootSpan.spanId,
+            durationMs: tc.durationMs ?? 0,
+            status: mapToolStatusToSpanStatus(tc.status),
+            attributes: { approvalTier: tc.approvalTier, toolName: tc.toolName },
+          });
+        }
       } else {
+        const llmSpan = tracer.startSpan({
+          kind: "LLM_CALL",
+          name: "ai.llm.generate",
+          parentSpanId: rootSpan.spanId,
+          model: targetModel,
+        });
         const generated = await this.aiProvider.generateText({
           modelTier: input.modelTier,
           systemInstruction,
@@ -452,6 +579,11 @@ export class AiService {
         generatedContent = generated.content;
         resolvedModel = generated.model;
         usage = generated.usage;
+        tracer.endSpan(llmSpan, {
+          status: "OK",
+          model: resolvedModel,
+          usage,
+        });
       }
 
       const assistantMessage = await this.aiRepo.createMessage({
@@ -480,18 +612,30 @@ export class AiService {
         status: pendingApproval ? "AWAITING_APPROVAL" : "COMPLETED",
       });
 
+      tracer.endSpan(rootSpan, {
+        status: pendingApproval ? "AWAITING_APPROVAL" : "OK",
+        model: resolvedModel,
+        attributes: {
+          toolCallsExecuted: toolExecutions?.length ?? 0,
+          responseChars: generatedContent.length,
+        },
+      });
+      this.traceStore.save(actor.userId, tracer.getSummary(runId));
+
       this.logger.info(
         {
           event: "ai.chat.completed",
           requestId,
+          traceId: tracer.traceId,
           aiRunId: runId,
-          userId: actor.userId,
+          actorHash: tracer.actorHash,
           conversationId: conversation.id,
           provider: this.aiProvider.providerName,
           model: resolvedModel,
           promptTokens: usage.promptTokens,
           completionTokens: usage.completionTokens,
           totalTokens: usage.totalTokens,
+          estimatedCostUsd: estimateModelCostUsd(resolvedModel, usage),
           contextTokens: contextTelemetry?.estimatedContextTokens ?? 0,
           includedNoteChunks: contextTelemetry?.includedNoteChunks ?? 0,
           toolCallsExecuted: toolExecutions?.length ?? 0,
@@ -519,6 +663,12 @@ export class AiService {
       const durationMs = Math.max(0, Date.now() - startedAt);
       const { appError, errorCode } = mapProviderFailure(error);
 
+      tracer.endSpan(rootSpan, {
+        status: "ERROR",
+        attributes: { errorCode },
+      });
+      this.traceStore.save(actor.userId, tracer.getSummary(runId));
+
       await this.aiRepo.failAgentRun({
         runId,
         errorCode,
@@ -530,8 +680,9 @@ export class AiService {
         {
           event: "ai.chat.failed",
           requestId,
+          traceId: tracer.traceId,
           aiRunId: runId,
-          userId: actor.userId,
+          actorHash: tracer.actorHash,
           conversationId: conversation.id,
           provider: this.aiProvider.providerName,
           errorCode,
@@ -559,6 +710,7 @@ export class AiService {
       toolsEnabled,
       systemInstruction,
       contextTelemetry,
+      tracer,
       startedAt,
     } = await this.prepareTurn(actor, input, requestId);
 
@@ -581,6 +733,7 @@ export class AiService {
             systemInstruction,
             contextTelemetry,
             startedAt,
+            tracer,
             abortSignal: callbacks.abortSignal,
           });
           callbacks.onDelta(result.content);
@@ -599,6 +752,13 @@ export class AiService {
     }
 
     callbacks.onStatus("Retrieving relevant context...");
+
+    const streamSpan = tracer.startSpan({
+      kind: "AI_REQUEST",
+      name: "ai.stream",
+      model: targetModel,
+      attributes: { modelTier: input.modelTier, toolsEnabled },
+    });
 
     try {
       let finalResult:
@@ -701,18 +861,27 @@ export class AiService {
         status: pendingApproval ? "AWAITING_APPROVAL" : "COMPLETED",
       });
 
+      tracer.endSpan(streamSpan, {
+        status: pendingApproval ? "AWAITING_APPROVAL" : "OK",
+        model: finalResult.model,
+        usage: finalResult.usage,
+      });
+      this.traceStore.save(actor.userId, tracer.getSummary(runId));
+
       this.logger.info(
         {
           event: "ai.chat.stream_completed",
           requestId,
+          traceId: tracer.traceId,
           aiRunId: runId,
-          userId: actor.userId,
+          actorHash: tracer.actorHash,
           conversationId: conversation.id,
           provider: this.aiProvider.providerName,
           model: finalResult.model,
           promptTokens: finalResult.usage.promptTokens,
           completionTokens: finalResult.usage.completionTokens,
           totalTokens: finalResult.usage.totalTokens,
+          estimatedCostUsd: estimateModelCostUsd(finalResult.model, finalResult.usage),
           contextTokens: contextTelemetry?.estimatedContextTokens ?? 0,
           toolCallsExecuted: toolExecutions?.length ?? 0,
           durationMs,
@@ -738,6 +907,9 @@ export class AiService {
       const durationMs = Math.max(0, Date.now() - startedAt);
       const { appError, errorCode } = mapProviderFailure(error);
 
+      tracer.endSpan(streamSpan, { status: "ERROR", attributes: { errorCode } });
+      this.traceStore.save(actor.userId, tracer.getSummary(runId));
+
       await this.aiRepo.failAgentRun({
         runId,
         errorCode,
@@ -749,8 +921,9 @@ export class AiService {
         {
           event: "ai.chat.stream_failed",
           requestId,
+          traceId: tracer.traceId,
           aiRunId: runId,
-          userId: actor.userId,
+          actorHash: tracer.actorHash,
           conversationId: conversation.id,
           provider: this.aiProvider.providerName,
           errorCode,

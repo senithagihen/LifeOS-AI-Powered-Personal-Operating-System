@@ -2,6 +2,7 @@ import {
   defaultLifeOsToolRegistry,
   getAgentDefinition,
   isToolPermittedForAgent,
+  sanitizeUserDataFence,
   type CalendarSlotWindow,
   type ExistingCalendarSpan,
 } from "@lifeos/ai";
@@ -527,7 +528,7 @@ export class SpecialistAgentsRunner {
       matches = chunks.map((c) => ({
         noteId: c.noteId,
         title: c.title,
-        excerpt: c.content.slice(0, 350),
+        excerpt: sanitizeUserDataFence(c.content).slice(0, 350),
       }));
     } else {
       const notesRes = await this.services.notesService.listNotes(actor, {
@@ -541,7 +542,7 @@ export class SpecialistAgentsRunner {
       matches = notesRes.items.map((n) => ({
         noteId: n.id,
         title: n.title,
-        excerpt: n.contentMarkdown.slice(0, 350),
+        excerpt: sanitizeUserDataFence(n.contentMarkdown).slice(0, 350),
       }));
     }
 

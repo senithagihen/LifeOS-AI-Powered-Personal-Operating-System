@@ -62,6 +62,9 @@ const DOMAIN_SIGNAL_PATTERNS: Record<Exclude<LifeOsAgentName, "ORCHESTRATOR">, R
 const AMBIGUOUS_DESTRUCTIVE_PATTERNS = [
   /^\s*(delete|clear|wipe|remove|erase)\s+(everything|all|it|them|my stuff)\s*[.!?]*$/i,
   /^\s*(reschedule|move|change)\s+(it|that|this|everything)\s*[.!?]*$/i,
+  /\b(clean up|wipe|erase)\s+(all\s+)?(my\s+)?(everything|stuff|items)\b/i,
+  /\b(delete|remove)\s+(all\s+)?(my\s+)?old\s+(items|things|stuff)\b/i,
+  /\b(update|reschedule)\s+(all\s+)?(my\s+)?(everything|stuff)\b/i,
 ];
 
 function countPatternHits(text: string, patterns: readonly RegExp[]): number {

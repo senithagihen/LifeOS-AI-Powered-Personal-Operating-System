@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { hashActorId } from "@lifeos/ai";
 import type { NextFunction, Request, Response } from "express";
 import type { Logger } from "pino";
 
@@ -25,7 +26,7 @@ export function createRequestLoggerMiddleware(logger: Logger) {
           path: req.originalUrl,
           statusCode: res.statusCode,
           durationMs: Number(durationMs.toFixed(2)),
-          userId: req.authContext?.userId,
+          actorHash: req.authContext?.userId ? hashActorId(req.authContext.userId) : undefined,
         },
         "HTTP request completed",
       );
