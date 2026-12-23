@@ -25,6 +25,7 @@ import type {
   ProposedToolActionDto,
   SearchNotesToolInput,
   SearchTasksToolInput,
+  SpecialistProposedAction,
   ToolCallRecordDto,
   UpdateTaskToolInput,
 } from "@lifeos/shared";
@@ -594,6 +595,113 @@ export class ToolExecutorService {
     });
 
     return approval;
+  }
+
+  /**
+   * Stages conflict-resolved state-changing actions produced by the Multi-Agent
+   * Orchestrator into persisted PROPOSED ToolCalls + a single PENDING ApprovalRequest.
+   */
+  async stageProposedActionsForRun(params: {
+    actor: AuthenticatedUserContext;
+    runId: string;
+    agentExecutionId: string;
+    conversationId: string;
+    requestId: string;
+    proposals: readonly SpecialistProposedAction[];
+    summaryOverride?: string;
+  }): Promise<{ approval: ApprovalRequestDto | null; toolCalls: ToolCallRecordDto[] }> {
+    const stagedActions: ProposedToolActionDto[] = [];
+    const stagedToolCalls: ToolCallRecordDto[] = [];
+
+    for (const proposal of params.proposals) {
+      const def = this.registry.getTool(proposal.toolName);
+      if (!def || def.approvalTier === "TIER_0_READ") {
+        continue;
+      }
+
+      const validation = this.registry.validateToolArguments(proposal.toolName, proposal.arguments);
+      if (!validation.valid) {
+        const failed = await this.toolRepo.recordToolCall({
+          agentExecutionId: params.agentExecutionId,
+          agentRunId: params.runId,
+          userId: params.actor.userId,
+          toolName: def.name,
+          approvalTier: def.approvalTier,
+          status: "FAILED",
+          sanitizedInput: sanitizeJsonRecord(proposal.arguments),
+          errorMessage: validation.message,
+        });
+        stagedToolCalls.push(failed);
+        continue;
+      }
+
+      const validatedArgs = validation.data as Record<string, unknown>;
+      const idempotencyKey = def.supportsIdempotency
+        ? (proposal.idempotencyKey ?? extractIdempotencyKey(validatedArgs))
+        : undefined;
+
+      const proposedRecord = await this.toolRepo.recordToolCall({
+        agentExecutionId: params.agentExecutionId,
+        agentRunId: params.runId,
+        userId: params.actor.userId,
+        toolName: def.name,
+        approvalTier: def.approvalTier,
+        status: "PROPOSED",
+        idempotencyKey,
+        sanitizedInput: validatedArgs,
+        affectedEntityType: def.affectedEntityType,
+      });
+
+      stagedToolCalls.push(proposedRecord);
+      stagedActions.push({
+        id: randomUUID(),
+        toolCallId: proposedRecord.id,
+        toolName: def.name,
+        approvalTier: def.approvalTier,
+        summary: summarizeProposedAction(def.name, validatedArgs),
+        arguments: validatedArgs,
+        idempotencyKey: idempotencyKey ?? null,
+        status: "PROPOSED",
+        affectedEntityType: def.affectedEntityType,
+        affectedEntityId: null,
+        errorMessage: null,
+      });
+    }
+
+    if (stagedActions.length === 0) {
+      return { approval: null, toolCalls: stagedToolCalls };
+    }
+
+    const summary =
+      params.summaryOverride ??
+      (stagedActions.length === 1
+        ? stagedActions[0]!.summary
+        : `Approve ${stagedActions.length} planned actions (${stagedActions
+            .map((a) => a.toolName)
+            .join(", ")})`);
+
+    const approval = await this.toolRepo.createApprovalRequest({
+      userId: params.actor.userId,
+      conversationId: params.conversationId,
+      agentRunId: params.runId,
+      summary,
+      actions: stagedActions,
+      expiresAt: new Date(Date.now() + this.approvalTtlMs),
+    });
+
+    await this.toolRepo.recordAuditLog({
+      userId: params.actor.userId,
+      agentRunId: params.runId,
+      actorType: "AI_AGENT",
+      actorId: "multi-agent-orchestrator",
+      action: "ai.approval_request.created",
+      resourceType: "APPROVAL_REQUEST",
+      resourceId: approval.id,
+      requestId: params.requestId,
+      details: { actionCount: approval.actions.length },
+    });
+
+    return { approval, toolCalls: stagedToolCalls };
   }
 
   async decideApproval(

@@ -2,6 +2,7 @@ import {
   AiProviderError,
   buildLifeOsSystemInstruction,
   buildSystemInstructionFromContextXml,
+  createDeterministicExecutionPlan,
   GeminiToolOrchestrator,
   partitionConversationTurns,
   summarizeConversationHistory,
@@ -9,6 +10,7 @@ import {
   type AiTextProvider,
 } from "@lifeos/ai";
 import type {
+  AgentRunDetailDto,
   AiChatRequest,
   AiChatResponseDto,
   AiContextPreviewDto,
@@ -27,6 +29,7 @@ import type {
 import type { Logger } from "pino";
 import type { AuthenticatedUserContext } from "../../types/auth.types.js";
 import { NotFoundError, RateLimitError, ServiceUnavailableError } from "../../utils/errors.js";
+import type { MultiAgentOrchestratorService } from "./agents/multi-agent-orchestrator.service.js";
 import type { AiRepositoryPort } from "./ai.repository.js";
 import type { ContextRetrieverService } from "./context/context-retriever.service.js";
 import type { NoteRagService } from "./rag/note-rag.service.js";
@@ -96,6 +99,7 @@ export class AiService {
     private readonly contextRetriever?: ContextRetrieverService,
     private readonly noteRagService?: NoteRagService,
     private readonly toolExecutor?: ToolExecutorService,
+    private readonly orchestrator?: MultiAgentOrchestratorService,
   ) {}
 
   async listConversations(
@@ -202,6 +206,49 @@ export class AiService {
       );
     }
     return this.toolExecutor.listToolCalls(actor, query);
+  }
+
+  async orchestrate(
+    actor: AuthenticatedUserContext,
+    input: AiChatRequest,
+    requestId: string,
+    abortSignal?: AbortSignal,
+  ): Promise<AiChatResponseDto> {
+    if (!this.orchestrator) {
+      throw new ServiceUnavailableError(
+        "Multi-agent orchestrator is not configured",
+        "AI_UNAVAILABLE",
+      );
+    }
+    return this.orchestrator.prepareAndOrchestrate(actor, input, requestId, abortSignal);
+  }
+
+  async getRunDetail(actor: AuthenticatedUserContext, runId: string): Promise<AgentRunDetailDto> {
+    if (!this.orchestrator) {
+      throw new ServiceUnavailableError(
+        "Multi-agent orchestrator is not configured",
+        "AI_UNAVAILABLE",
+      );
+    }
+    const detail = await this.orchestrator.getRunDetail(actor, runId);
+    if (!detail) {
+      throw new NotFoundError("Agent run not found");
+    }
+    return detail;
+  }
+
+  async cancelRun(actor: AuthenticatedUserContext, runId: string): Promise<AgentRunDetailDto> {
+    if (!this.orchestrator) {
+      throw new ServiceUnavailableError(
+        "Multi-agent orchestrator is not configured",
+        "AI_UNAVAILABLE",
+      );
+    }
+    const cancelled = await this.orchestrator.cancelRun(actor, runId);
+    if (!cancelled) {
+      throw new NotFoundError("Agent run not found");
+    }
+    return cancelled;
   }
 
   private async prepareTurn(
@@ -323,6 +370,36 @@ export class AiService {
       contextTelemetry,
       startedAt,
     } = await this.prepareTurn(actor, input, requestId);
+
+    if (this.orchestrator && input.orchestrationMode !== "direct") {
+      const shouldOrchestrate =
+        input.orchestrationMode === "multi_agent" ||
+        createDeterministicExecutionPlan(input.message).complexity === "MULTI_AGENT";
+
+      if (shouldOrchestrate) {
+        try {
+          return await this.orchestrator.orchestrateTurn({
+            actor,
+            request: input,
+            requestId,
+            conversationId: conversation.id,
+            userMessageId: userMessage.id,
+            runId,
+            history,
+            systemInstruction,
+            contextTelemetry,
+            startedAt,
+            abortSignal,
+          });
+        } catch (error) {
+          const { appError } = mapProviderFailure(error);
+          if (error instanceof AiProviderError) {
+            throw appError;
+          }
+          throw error;
+        }
+      }
+    }
 
     try {
       let generatedContent: string;
@@ -484,6 +561,42 @@ export class AiService {
       contextTelemetry,
       startedAt,
     } = await this.prepareTurn(actor, input, requestId);
+
+    if (this.orchestrator && input.orchestrationMode !== "direct") {
+      const shouldOrchestrate =
+        input.orchestrationMode === "multi_agent" ||
+        createDeterministicExecutionPlan(input.message).complexity === "MULTI_AGENT";
+
+      if (shouldOrchestrate) {
+        callbacks.onStatus("Coordinating specialist agents...");
+        try {
+          const result = await this.orchestrator.orchestrateTurn({
+            actor,
+            request: input,
+            requestId,
+            conversationId: conversation.id,
+            userMessageId: userMessage.id,
+            runId,
+            history,
+            systemInstruction,
+            contextTelemetry,
+            startedAt,
+            abortSignal: callbacks.abortSignal,
+          });
+          callbacks.onDelta(result.content);
+          if (result.pendingApproval) {
+            callbacks.onApprovalProposed?.(result.pendingApproval);
+          }
+          return result;
+        } catch (error) {
+          const { appError } = mapProviderFailure(error);
+          if (error instanceof AiProviderError) {
+            throw appError;
+          }
+          throw error;
+        }
+      }
+    }
 
     callbacks.onStatus("Retrieving relevant context...");
 

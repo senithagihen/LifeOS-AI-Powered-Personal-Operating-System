@@ -8,6 +8,7 @@ import type {
   ListApprovalsQuery,
   ListConversationsQuery,
   ListToolCallsQuery,
+  RunIdParams,
 } from "@lifeos/shared";
 import type { NextFunction, Request, Response } from "express";
 import { sendSuccess } from "../../utils/api-response.js";
@@ -196,6 +197,47 @@ export class AiController {
         limit: query.limit,
         total,
       });
+    } catch (error) {
+      next(error);
+    }
+  };
+
+  orchestrate = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    const controller = new AbortController();
+    req.on("close", () => {
+      if (!res.writableEnded) {
+        controller.abort();
+      }
+    });
+
+    try {
+      const actor = getAuthenticatedContext(req);
+      const body = getValidatedBody<AiChatRequest>(req);
+      const requestId = req.requestId ?? "unknown";
+      const result = await this.aiService.orchestrate(actor, body, requestId, controller.signal);
+      sendSuccess(res, req, result, 200);
+    } catch (error) {
+      next(error);
+    }
+  };
+
+  getRunDetail = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const actor = getAuthenticatedContext(req);
+      const params = getValidatedParams<RunIdParams>(req);
+      const detail = await this.aiService.getRunDetail(actor, params.runId);
+      sendSuccess(res, req, detail, 200);
+    } catch (error) {
+      next(error);
+    }
+  };
+
+  cancelRun = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const actor = getAuthenticatedContext(req);
+      const params = getValidatedParams<RunIdParams>(req);
+      const detail = await this.aiService.cancelRun(actor, params.runId);
+      sendSuccess(res, req, detail, 200);
     } catch (error) {
       next(error);
     }

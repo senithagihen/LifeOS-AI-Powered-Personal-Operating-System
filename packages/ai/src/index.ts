@@ -20,6 +20,10 @@ export const AIModelConfigSchema = z.object({
 
 export type AIModelConfig = z.infer<typeof AIModelConfigSchema>;
 
+export * from "./agents/agent-definitions.js";
+export * from "./agents/agent.types.js";
+export * from "./agents/conflict-resolver.js";
+export * from "./agents/execution-planner.js";
 export * from "./context/context-prioritizer.js";
 export * from "./context/context.types.js";
 export * from "./context/conversation-summarizer.js";

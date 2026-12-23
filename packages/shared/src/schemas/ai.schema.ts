@@ -1,4 +1,10 @@
 import { z } from "zod";
+import {
+  AgentExecutionRecordDtoSchema,
+  ExecutionPlanDtoSchema,
+  OrchestrationModeSchema,
+  PartialAgentFailureDtoSchema,
+} from "./agents.schema.js";
 import { IsoDateTimeSchema, PaginationQuerySchema, UuidSchema } from "./common.schema.js";
 import {
   ApprovalRequestDtoSchema,
@@ -41,6 +47,7 @@ export const AiChatRequestSchema = z.object({
   contextFilters: AiContextFiltersSchema.optional(),
   enableTools: z.boolean().default(true),
   allowedToolDomains: z.array(ToolDomainSchema).max(6).optional(),
+  orchestrationMode: OrchestrationModeSchema.default("auto"),
 });
 export type AiChatRequest = z.infer<typeof AiChatRequestSchema>;
 
@@ -96,6 +103,10 @@ export const AiChatResponseDtoSchema = z.object({
   contextTelemetry: AiContextTelemetrySchema.optional(),
   toolExecutions: z.array(ToolCallRecordDtoSchema).optional(),
   pendingApproval: ApprovalRequestDtoSchema.nullable().optional(),
+  executionPlan: ExecutionPlanDtoSchema.optional(),
+  agentExecutions: z.array(AgentExecutionRecordDtoSchema).optional(),
+  clarifyingQuestions: z.array(z.string()).optional(),
+  partialFailures: z.array(PartialAgentFailureDtoSchema).optional(),
   createdAt: IsoDateTimeSchema,
 });
 export type AiChatResponseDto = z.infer<typeof AiChatResponseDtoSchema>;

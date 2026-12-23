@@ -1,4 +1,5 @@
 import {
+  AgentRunDetailDtoSchema,
   AiChatRequestSchema,
   AiChatResponseDtoSchema,
   AiContextPreviewDtoSchema,
@@ -14,6 +15,7 @@ import {
   ListApprovalsQuerySchema,
   ListConversationsQuerySchema,
   ListToolCallsQuerySchema,
+  RunIdParamsSchema,
   ToolCallRecordDtoSchema,
 } from "@lifeos/shared";
 import { z } from "zod";
@@ -31,6 +33,7 @@ export function registerAiOpenApi(registry: OpenApiRegistry): void {
   registry.registerSchema("ApprovalRequest", ApprovalRequestDtoSchema);
   registry.registerSchema("ApprovalDecisionRequest", ApprovalDecisionRequestSchema);
   registry.registerSchema("ToolCallRecord", ToolCallRecordDtoSchema);
+  registry.registerSchema("AgentRunDetail", AgentRunDetailDtoSchema);
 
   registry.registerEndpoint({
     method: "post",
@@ -146,6 +149,48 @@ export function registerAiOpenApi(registry: OpenApiRegistry): void {
         description: "Paginated tool execution audit records",
         schema: z.array(ToolCallRecordDtoSchema),
       },
+    },
+  });
+
+  registry.registerEndpoint({
+    method: "post",
+    path: "/ai/orchestrate",
+    tags: ["AI Assistant"],
+    summary:
+      "Execute the multi-agent LifeOS workflow with specialist delegation and approval gating",
+    bodySchema: AiChatRequestSchema,
+    responses: {
+      200: {
+        description: "Multi-agent workflow result and staged approval plan",
+        schema: AiChatResponseDtoSchema,
+      },
+      429: { description: "Per-user AI rate limit exceeded" },
+      503: { description: "AI provider unavailable" },
+    },
+  });
+
+  registry.registerEndpoint({
+    method: "get",
+    path: "/ai/runs/{runId}",
+    tags: ["AI Assistant"],
+    summary:
+      "Inspect persisted multi-agent execution steps, tool calls, and approval for an owned run",
+    paramsSchema: RunIdParamsSchema,
+    responses: {
+      200: { description: "Detailed agent run execution trace", schema: AgentRunDetailDtoSchema },
+      404: { description: "Agent run not found" },
+    },
+  });
+
+  registry.registerEndpoint({
+    method: "post",
+    path: "/ai/runs/{runId}/cancel",
+    tags: ["AI Assistant"],
+    summary: "Cancel an active owned AI orchestration run",
+    paramsSchema: RunIdParamsSchema,
+    responses: {
+      200: { description: "Updated cancelled agent run detail", schema: AgentRunDetailDtoSchema },
+      404: { description: "Agent run not found" },
     },
   });
 }

@@ -8,6 +8,7 @@ import {
   ListApprovalsQuerySchema,
   ListConversationsQuerySchema,
   ListToolCallsQuerySchema,
+  RunIdParamsSchema,
 } from "@lifeos/shared";
 import { Router, type RequestHandler } from "express";
 import { validateRequest } from "../../middleware/validate-request.js";
@@ -69,6 +70,22 @@ export function createAiRouter(
     "/tool-calls",
     validateRequest({ query: ListToolCallsQuerySchema }),
     controller.listToolCalls,
+  );
+  router.post(
+    "/orchestrate",
+    aiRateLimiter,
+    validateRequest({ body: AiChatRequestSchema }),
+    controller.orchestrate,
+  );
+  router.get(
+    "/runs/:runId",
+    validateRequest({ params: RunIdParamsSchema }),
+    controller.getRunDetail,
+  );
+  router.post(
+    "/runs/:runId/cancel",
+    validateRequest({ params: RunIdParamsSchema }),
+    controller.cancelRun,
   );
 
   return router;

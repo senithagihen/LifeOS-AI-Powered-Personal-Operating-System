@@ -25,13 +25,15 @@ export class ContextRetrieverService {
       this.contextRepo.fetchDomainCandidates(actor.userId, actor.timezone, {
         includeCompletedTasks: filters?.includeCompletedTasks,
       }),
-      this.noteRagService.retrieveRelevantChunks(actor.userId, query, {
-        topK: 6,
-        minScore: 0.1,
-        folder: filters?.noteFolder,
-        tagSlugs: filters?.noteTags,
-        includeArchived: filters?.includeArchivedNotes,
-      }),
+      this.noteRagService
+        .retrieveRelevantChunks(actor.userId, query, {
+          topK: 6,
+          minScore: 0.1,
+          folder: filters?.noteFolder,
+          tagSlugs: filters?.noteTags,
+          includeArchived: filters?.includeArchivedNotes,
+        })
+        .catch(() => []),
     ]);
 
     return assembleTokenAwareContext(

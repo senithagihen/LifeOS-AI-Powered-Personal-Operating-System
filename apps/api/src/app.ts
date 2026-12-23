@@ -36,6 +36,12 @@ import { NoteRagRepository } from "./modules/ai/rag/note-rag.repository.js";
 import { NoteRagService } from "./modules/ai/rag/note-rag.service.js";
 import type { KnowledgeVectorStorePort } from "./modules/ai/rag/vector-store.port.js";
 import {
+  AgentOrchestratorRepository,
+  type AgentOrchestratorRepositoryPort,
+} from "./modules/ai/agents/agent-orchestrator.repository.js";
+import { MultiAgentOrchestratorService } from "./modules/ai/agents/multi-agent-orchestrator.service.js";
+import { SpecialistAgentsRunner } from "./modules/ai/agents/specialist-agents.runner.js";
+import {
   ToolExecutionRepository,
   type ToolExecutionRepositoryPort,
 } from "./modules/ai/tools/tool-executor.repository.js";
@@ -116,6 +122,7 @@ export interface CreateAppDeps {
   knowledgeVectorStore?: KnowledgeVectorStorePort;
   contextRetrieverRepository?: ContextRetrieverRepositoryPort;
   toolExecutionRepository?: ToolExecutionRepositoryPort;
+  agentOrchestratorRepository?: AgentOrchestratorRepositoryPort;
   resolveClerkAuth?: ClerkAuthResolver;
 }
 
@@ -138,7 +145,8 @@ export function createApp(deps: CreateAppDeps = {}): Express {
     !deps.aiRepository ||
     !deps.knowledgeVectorStore ||
     !deps.contextRetrieverRepository ||
-    !deps.toolExecutionRepository;
+    !deps.toolExecutionRepository ||
+    !deps.agentOrchestratorRepository;
   const prisma = needsPrisma ? getPrismaClient() : undefined;
 
   const userProfileRepo = deps.userProfileRepository ?? new UserProfileRepository(prisma!);
@@ -155,6 +163,7 @@ export function createApp(deps: CreateAppDeps = {}): Express {
   const vectorStore = deps.knowledgeVectorStore ?? new NoteRagRepository(prisma!);
   const contextRepo = deps.contextRetrieverRepository ?? new ContextRetrieverRepository(prisma!);
   const toolExecRepo = deps.toolExecutionRepository ?? new ToolExecutionRepository(prisma!);
+  const orchRepo = deps.agentOrchestratorRepository ?? new AgentOrchestratorRepository(prisma!);
   const aiProvider =
     deps.aiProvider ??
     createGeminiAiProvider({
@@ -197,6 +206,25 @@ export function createApp(deps: CreateAppDeps = {}): Express {
     },
     logger,
   );
+  const specialistRunner = new SpecialistAgentsRunner(orchRepo, toolExecRepo, {
+    tasksService,
+    projectsService,
+    calendarService,
+    goalsService,
+    habitsService,
+    notesService,
+    analyticsService,
+    noteRagService,
+  });
+  const orchestratorService = new MultiAgentOrchestratorService(
+    aiRepo,
+    orchRepo,
+    specialistRunner,
+    toolExecutorService,
+    aiProvider,
+    logger,
+    contextRetrieverService,
+  );
   const aiService = new AiService(
     aiRepo,
     aiProvider,
@@ -204,6 +232,7 @@ export function createApp(deps: CreateAppDeps = {}): Express {
     contextRetrieverService,
     noteRagService,
     toolExecutorService,
+    orchestratorService,
   );
 
   const healthController = new HealthController(healthService);
