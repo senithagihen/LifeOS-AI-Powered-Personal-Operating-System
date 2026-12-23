@@ -2,8 +2,12 @@ import {
   AiChatRequestSchema,
   AiContextPreviewRequestSchema,
   AiReindexNotesRequestSchema,
+  ApprovalDecisionRequestSchema,
+  ApprovalIdParamsSchema,
   ConversationIdParamsSchema,
+  ListApprovalsQuerySchema,
   ListConversationsQuerySchema,
+  ListToolCallsQuerySchema,
 } from "@lifeos/shared";
 import { Router, type RequestHandler } from "express";
 import { validateRequest } from "../../middleware/validate-request.js";
@@ -45,6 +49,26 @@ export function createAiRouter(
     "/conversations/:conversationId/messages",
     validateRequest({ params: ConversationIdParamsSchema }),
     controller.listMessages,
+  );
+  router.get(
+    "/approvals",
+    validateRequest({ query: ListApprovalsQuerySchema }),
+    controller.listApprovals,
+  );
+  router.get(
+    "/approvals/:approvalId",
+    validateRequest({ params: ApprovalIdParamsSchema }),
+    controller.getApprovalById,
+  );
+  router.post(
+    "/approvals/:approvalId/decision",
+    validateRequest({ params: ApprovalIdParamsSchema, body: ApprovalDecisionRequestSchema }),
+    controller.decideApproval,
+  );
+  router.get(
+    "/tool-calls",
+    validateRequest({ query: ListToolCallsQuerySchema }),
+    controller.listToolCalls,
   );
 
   return router;

@@ -2,6 +2,7 @@ import {
   AiProviderError,
   buildLifeOsSystemInstruction,
   buildSystemInstructionFromContextXml,
+  GeminiToolOrchestrator,
   partitionConversationTurns,
   summarizeConversationHistory,
   type AiConversationTurn,
@@ -16,7 +17,12 @@ import type {
   AiConversationDto,
   AiMessageDto,
   AiReindexNotesDto,
+  ApprovalDecisionRequest,
+  ApprovalRequestDto,
+  ListApprovalsQuery,
   ListConversationsQuery,
+  ListToolCallsQuery,
+  ToolCallRecordDto,
 } from "@lifeos/shared";
 import type { Logger } from "pino";
 import type { AuthenticatedUserContext } from "../../types/auth.types.js";
@@ -24,6 +30,7 @@ import { NotFoundError, RateLimitError, ServiceUnavailableError } from "../../ut
 import type { AiRepositoryPort } from "./ai.repository.js";
 import type { ContextRetrieverService } from "./context/context-retriever.service.js";
 import type { NoteRagService } from "./rag/note-rag.service.js";
+import type { ToolExecutorService } from "./tools/tool-executor.service.js";
 
 const MAX_LOADED_HISTORY_MESSAGES = 30;
 const RECENT_VERBATIM_WINDOW = 8;
@@ -77,6 +84,7 @@ function mapProviderFailure(error: unknown): {
 export interface StreamChatCallbacks {
   onStatus: (status: string) => void;
   onDelta: (delta: string) => void;
+  onApprovalProposed?: (approval: ApprovalRequestDto) => void;
   abortSignal?: AbortSignal;
 }
 
@@ -87,6 +95,7 @@ export class AiService {
     private readonly logger: Logger,
     private readonly contextRetriever?: ContextRetrieverService,
     private readonly noteRagService?: NoteRagService,
+    private readonly toolExecutor?: ToolExecutorService,
   ) {}
 
   async listConversations(
@@ -139,6 +148,60 @@ export class AiService {
       throw new ServiceUnavailableError("RAG service is not configured", "AI_UNAVAILABLE");
     }
     return this.noteRagService.reindexUserNotes(actor.userId, noteIds);
+  }
+
+  async listApprovals(
+    actor: AuthenticatedUserContext,
+    query: ListApprovalsQuery,
+  ): Promise<{ items: ApprovalRequestDto[]; total: number }> {
+    if (!this.toolExecutor) {
+      throw new ServiceUnavailableError(
+        "Tool execution service is not configured",
+        "AI_UNAVAILABLE",
+      );
+    }
+    return this.toolExecutor.listApprovals(actor, query);
+  }
+
+  async getApprovalById(
+    actor: AuthenticatedUserContext,
+    approvalId: string,
+  ): Promise<ApprovalRequestDto> {
+    if (!this.toolExecutor) {
+      throw new ServiceUnavailableError(
+        "Tool execution service is not configured",
+        "AI_UNAVAILABLE",
+      );
+    }
+    return this.toolExecutor.getApprovalById(actor, approvalId);
+  }
+
+  async decideApproval(
+    actor: AuthenticatedUserContext,
+    approvalId: string,
+    input: ApprovalDecisionRequest,
+    requestId: string,
+  ): Promise<ApprovalRequestDto> {
+    if (!this.toolExecutor) {
+      throw new ServiceUnavailableError(
+        "Tool execution service is not configured",
+        "AI_UNAVAILABLE",
+      );
+    }
+    return this.toolExecutor.decideApproval(actor, approvalId, input, requestId);
+  }
+
+  async listToolCalls(
+    actor: AuthenticatedUserContext,
+    query: ListToolCallsQuery,
+  ): Promise<{ items: ToolCallRecordDto[]; total: number }> {
+    if (!this.toolExecutor) {
+      throw new ServiceUnavailableError(
+        "Tool execution service is not configured",
+        "AI_UNAVAILABLE",
+      );
+    }
+    return this.toolExecutor.listToolCalls(actor, query);
   }
 
   private async prepareTurn(
@@ -202,6 +265,11 @@ export class AiService {
       intentSummary: `chat:${input.modelTier}`,
     });
 
+    const toolsEnabled =
+      input.enableTools !== false &&
+      Boolean(this.toolExecutor) &&
+      typeof this.aiProvider.generateWithTools === "function";
+
     let systemInstruction: string;
     let contextTelemetry: AiContextTelemetry | undefined;
 
@@ -213,7 +281,9 @@ export class AiService {
         conversationSummary: activeSummary,
         summarizedHistoryTurns: olderTurns.length,
       });
-      systemInstruction = buildSystemInstructionFromContextXml(assembled.contextXml);
+      systemInstruction = buildSystemInstructionFromContextXml(assembled.contextXml, {
+        toolsEnabled,
+      });
       contextTelemetry = assembled.telemetry;
     } else {
       const contextSummary = await this.aiRepo.fetchUserContextSummary(
@@ -228,6 +298,8 @@ export class AiService {
       history: recentTurns,
       userMessage,
       runId,
+      targetModel,
+      toolsEnabled,
       systemInstruction,
       contextTelemetry,
       startedAt: Date.now(),
@@ -245,32 +317,78 @@ export class AiService {
       history,
       userMessage,
       runId,
+      targetModel,
+      toolsEnabled,
       systemInstruction,
       contextTelemetry,
       startedAt,
     } = await this.prepareTurn(actor, input, requestId);
 
     try {
-      const generated = await this.aiProvider.generateText({
-        modelTier: input.modelTier,
-        systemInstruction,
-        history,
-        userMessage: input.message,
-        temperature: input.temperature,
-        maxOutputTokens: input.maxOutputTokens,
-        abortSignal,
-      });
+      let generatedContent: string;
+      let resolvedModel: string;
+      let usage: { promptTokens: number; completionTokens: number; totalTokens: number };
+      let toolExecutions: ToolCallRecordDto[] | undefined;
+      let pendingApproval: ApprovalRequestDto | null = null;
+
+      if (toolsEnabled && this.toolExecutor) {
+        const orchestrator = new GeminiToolOrchestrator(
+          this.aiProvider,
+          this.toolExecutor.createTurnDispatcher(targetModel, input.message),
+        );
+        const loopResult = await orchestrator.runToolCallingTurn({
+          modelTier: input.modelTier,
+          systemInstruction,
+          history,
+          userMessage: input.message,
+          temperature: input.temperature,
+          maxOutputTokens: input.maxOutputTokens,
+          abortSignal,
+          context: {
+            userId: actor.userId,
+            userTimezone: actor.timezone,
+            userRole: actor.role,
+            requestId,
+            aiRunId: runId,
+            conversationId: conversation.id,
+            allowedDomains: input.allowedToolDomains,
+          },
+          selectionOptions: {
+            allowedDomains: input.allowedToolDomains,
+          },
+        });
+        generatedContent = loopResult.content;
+        resolvedModel = loopResult.model;
+        usage = loopResult.usage;
+        toolExecutions = loopResult.toolExecutions;
+        pendingApproval = loopResult.pendingApproval;
+      } else {
+        const generated = await this.aiProvider.generateText({
+          modelTier: input.modelTier,
+          systemInstruction,
+          history,
+          userMessage: input.message,
+          temperature: input.temperature,
+          maxOutputTokens: input.maxOutputTokens,
+          abortSignal,
+        });
+        generatedContent = generated.content;
+        resolvedModel = generated.model;
+        usage = generated.usage;
+      }
 
       const assistantMessage = await this.aiRepo.createMessage({
         conversationId: conversation.id,
         userId: actor.userId,
         role: "ASSISTANT",
-        content: generated.content,
+        content: generatedContent,
         metadataJson: {
           runId,
-          model: generated.model,
-          usage: generated.usage,
+          model: resolvedModel,
+          usage,
           contextTelemetry,
+          toolCallCount: toolExecutions?.length ?? 0,
+          pendingApprovalId: pendingApproval?.id ?? null,
         },
       });
 
@@ -278,10 +396,11 @@ export class AiService {
       await this.aiRepo.completeAgentRun({
         runId,
         responseMessageId: assistantMessage.id,
-        modelName: generated.model,
-        promptTokens: generated.usage.promptTokens,
-        completionTokens: generated.usage.completionTokens,
+        modelName: resolvedModel,
+        promptTokens: usage.promptTokens,
+        completionTokens: usage.completionTokens,
         durationMs,
+        status: pendingApproval ? "AWAITING_APPROVAL" : "COMPLETED",
       });
 
       this.logger.info(
@@ -292,14 +411,16 @@ export class AiService {
           userId: actor.userId,
           conversationId: conversation.id,
           provider: this.aiProvider.providerName,
-          model: generated.model,
-          promptTokens: generated.usage.promptTokens,
-          completionTokens: generated.usage.completionTokens,
-          totalTokens: generated.usage.totalTokens,
+          model: resolvedModel,
+          promptTokens: usage.promptTokens,
+          completionTokens: usage.completionTokens,
+          totalTokens: usage.totalTokens,
           contextTokens: contextTelemetry?.estimatedContextTokens ?? 0,
           includedNoteChunks: contextTelemetry?.includedNoteChunks ?? 0,
+          toolCallsExecuted: toolExecutions?.length ?? 0,
+          pendingApprovalId: pendingApproval?.id ?? null,
           durationMs,
-          responseChars: generated.content.length,
+          responseChars: generatedContent.length,
         },
         "AI chat completed",
       );
@@ -309,10 +430,12 @@ export class AiService {
         userMessageId: userMessage.id,
         assistantMessageId: assistantMessage.id,
         runId,
-        model: generated.model,
-        content: generated.content,
-        usage: generated.usage,
+        model: resolvedModel,
+        content: generatedContent,
+        usage,
         contextTelemetry,
+        toolExecutions,
+        pendingApproval,
         createdAt: assistantMessage.createdAt,
       };
     } catch (error) {
@@ -355,6 +478,8 @@ export class AiService {
       history,
       userMessage,
       runId,
+      targetModel,
+      toolsEnabled,
       systemInstruction,
       contextTelemetry,
       startedAt,
@@ -370,20 +495,62 @@ export class AiService {
             usage: { promptTokens: number; completionTokens: number; totalTokens: number };
           }
         | undefined;
+      let toolExecutions: ToolCallRecordDto[] | undefined;
+      let pendingApproval: ApprovalRequestDto | null = null;
 
-      for await (const chunk of this.aiProvider.streamText({
-        modelTier: input.modelTier,
-        systemInstruction,
-        history,
-        userMessage: input.message,
-        temperature: input.temperature,
-        maxOutputTokens: input.maxOutputTokens,
-        abortSignal: callbacks.abortSignal,
-      })) {
-        if (chunk.type === "delta") {
-          callbacks.onDelta(chunk.text);
-        } else {
-          finalResult = chunk.response;
+      if (toolsEnabled && this.toolExecutor) {
+        callbacks.onStatus("Coordinating authorized tools...");
+        const orchestrator = new GeminiToolOrchestrator(
+          this.aiProvider,
+          this.toolExecutor.createTurnDispatcher(targetModel, input.message),
+        );
+        const loopResult = await orchestrator.runToolCallingTurn({
+          modelTier: input.modelTier,
+          systemInstruction,
+          history,
+          userMessage: input.message,
+          temperature: input.temperature,
+          maxOutputTokens: input.maxOutputTokens,
+          abortSignal: callbacks.abortSignal,
+          context: {
+            userId: actor.userId,
+            userTimezone: actor.timezone,
+            userRole: actor.role,
+            requestId,
+            aiRunId: runId,
+            conversationId: conversation.id,
+            allowedDomains: input.allowedToolDomains,
+          },
+          selectionOptions: {
+            allowedDomains: input.allowedToolDomains,
+          },
+        });
+        callbacks.onDelta(loopResult.content);
+        if (loopResult.pendingApproval) {
+          callbacks.onApprovalProposed?.(loopResult.pendingApproval);
+        }
+        toolExecutions = loopResult.toolExecutions;
+        pendingApproval = loopResult.pendingApproval;
+        finalResult = {
+          model: loopResult.model,
+          content: loopResult.content,
+          usage: loopResult.usage,
+        };
+      } else {
+        for await (const chunk of this.aiProvider.streamText({
+          modelTier: input.modelTier,
+          systemInstruction,
+          history,
+          userMessage: input.message,
+          temperature: input.temperature,
+          maxOutputTokens: input.maxOutputTokens,
+          abortSignal: callbacks.abortSignal,
+        })) {
+          if (chunk.type === "delta") {
+            callbacks.onDelta(chunk.text);
+          } else {
+            finalResult = chunk.response;
+          }
         }
       }
 
@@ -404,6 +571,8 @@ export class AiService {
           model: finalResult.model,
           usage: finalResult.usage,
           contextTelemetry,
+          toolCallCount: toolExecutions?.length ?? 0,
+          pendingApprovalId: pendingApproval?.id ?? null,
           streamed: true,
         },
       });
@@ -416,6 +585,7 @@ export class AiService {
         promptTokens: finalResult.usage.promptTokens,
         completionTokens: finalResult.usage.completionTokens,
         durationMs,
+        status: pendingApproval ? "AWAITING_APPROVAL" : "COMPLETED",
       });
 
       this.logger.info(
@@ -431,6 +601,7 @@ export class AiService {
           completionTokens: finalResult.usage.completionTokens,
           totalTokens: finalResult.usage.totalTokens,
           contextTokens: contextTelemetry?.estimatedContextTokens ?? 0,
+          toolCallsExecuted: toolExecutions?.length ?? 0,
           durationMs,
           responseChars: finalResult.content.length,
         },
@@ -446,6 +617,8 @@ export class AiService {
         content: finalResult.content,
         usage: finalResult.usage,
         contextTelemetry,
+        toolExecutions,
+        pendingApproval,
         createdAt: assistantMessage.createdAt,
       };
     } catch (error) {

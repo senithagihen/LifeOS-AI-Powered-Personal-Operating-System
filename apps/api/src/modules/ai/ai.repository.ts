@@ -18,6 +18,7 @@ export interface CompleteAgentRunInput {
   promptTokens: number;
   completionTokens: number;
   durationMs: number;
+  status?: "COMPLETED" | "AWAITING_APPROVAL";
 }
 
 export interface FailAgentRunInput {
@@ -232,16 +233,17 @@ export class AiRepository implements AiRepositoryPort {
   }
 
   async completeAgentRun(input: CompleteAgentRunInput): Promise<void> {
+    const nextStatus = input.status ?? "COMPLETED";
     await this.prisma.agentRun.update({
       where: { id: input.runId },
       data: {
-        status: "COMPLETED",
+        status: nextStatus,
         responseMessageId: input.responseMessageId,
         modelName: input.modelName,
         totalPromptTokens: input.promptTokens,
         totalCompletionTokens: input.completionTokens,
         durationMs: input.durationMs,
-        completedAt: new Date(),
+        completedAt: nextStatus === "COMPLETED" ? new Date() : null,
       },
     });
   }

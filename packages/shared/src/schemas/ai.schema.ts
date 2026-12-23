@@ -1,5 +1,10 @@
 import { z } from "zod";
 import { IsoDateTimeSchema, PaginationQuerySchema, UuidSchema } from "./common.schema.js";
+import {
+  ApprovalRequestDtoSchema,
+  ToolCallRecordDtoSchema,
+  ToolDomainSchema,
+} from "./tools.schema.js";
 
 export const AI_MODEL_TIERS = ["fast", "reasoning"] as const;
 export const AiModelTierSchema = z.enum(AI_MODEL_TIERS);
@@ -34,6 +39,8 @@ export const AiChatRequestSchema = z.object({
   temperature: z.number().min(0).max(2).optional(),
   maxOutputTokens: z.number().int().min(64).max(8192).optional(),
   contextFilters: AiContextFiltersSchema.optional(),
+  enableTools: z.boolean().default(true),
+  allowedToolDomains: z.array(ToolDomainSchema).max(6).optional(),
 });
 export type AiChatRequest = z.infer<typeof AiChatRequestSchema>;
 
@@ -87,6 +94,8 @@ export const AiChatResponseDtoSchema = z.object({
   content: z.string(),
   usage: AiTokenUsageSchema,
   contextTelemetry: AiContextTelemetrySchema.optional(),
+  toolExecutions: z.array(ToolCallRecordDtoSchema).optional(),
+  pendingApproval: ApprovalRequestDtoSchema.nullable().optional(),
   createdAt: IsoDateTimeSchema,
 });
 export type AiChatResponseDto = z.infer<typeof AiChatResponseDtoSchema>;

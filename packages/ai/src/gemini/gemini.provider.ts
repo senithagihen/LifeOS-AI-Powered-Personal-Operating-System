@@ -1,9 +1,12 @@
 import {
+  FunctionCallingConfigMode,
   GoogleGenAI,
   type Content,
+  type FunctionDeclaration,
   type GenerateContentConfig,
   type GenerateContentParameters,
   type GenerateContentResponse,
+  type Part,
 } from "@google/genai";
 import type { AiModelTier, AiTokenUsage } from "@lifeos/shared";
 import {
@@ -11,8 +14,13 @@ import {
   type AiConversationTurn,
   type AiGenerateRequest,
   type AiGenerateResponse,
+  type AiGenerateWithToolsRequest,
+  type AiGenerateWithToolsResponse,
+  type AiModelFunctionCall,
   type AiStreamChunk,
   type AiTextProvider,
+  type AiToolCallingMode,
+  type AiToolTurnMessage,
 } from "../provider.types.js";
 import {
   GeminiClientConfigSchema,
@@ -114,6 +122,65 @@ function mapHistoryToContents(history: AiConversationTurn[], userMessage: string
     parts: [{ text: userMessage }],
   });
   return contents;
+}
+
+function mapToolTurnsToContents(toolTurns: AiToolTurnMessage[] = []): Content[] {
+  return toolTurns.map((turn): Content => {
+    if (turn.role === "model") {
+      if (turn.rawParts && turn.rawParts.length > 0) {
+        return {
+          role: "model",
+          parts: turn.rawParts as Part[],
+        };
+      }
+      const parts: Part[] = [];
+      if (turn.text) {
+        parts.push({ text: turn.text });
+      }
+      for (const call of turn.functionCalls) {
+        parts.push({
+          functionCall: {
+            id: call.id,
+            name: call.name,
+            args: call.args,
+          },
+        });
+      }
+      return { role: "model", parts };
+    }
+
+    return {
+      role: "user",
+      parts: turn.functionResponses.map((fr) => ({
+        functionResponse: {
+          id: fr.id,
+          name: fr.name,
+          response: fr.response,
+        },
+      })),
+    };
+  });
+}
+
+function mapCallingMode(mode?: AiToolCallingMode): FunctionCallingConfigMode {
+  if (mode === "ANY") return FunctionCallingConfigMode.ANY;
+  if (mode === "NONE") return FunctionCallingConfigMode.NONE;
+  return FunctionCallingConfigMode.AUTO;
+}
+
+function extractFunctionCalls(response: GenerateContentResponse): AiModelFunctionCall[] {
+  const calls = response.functionCalls ?? [];
+  const normalized: AiModelFunctionCall[] = [];
+  for (const call of calls) {
+    if (!call.name) continue;
+    normalized.push({
+      id: call.id,
+      name: call.name,
+      args:
+        call.args && typeof call.args === "object" && !Array.isArray(call.args) ? call.args : {},
+    });
+  }
+  return normalized;
 }
 
 function extractUsage(usageMetadata: GenerateContentResponse["usageMetadata"]): AiTokenUsage {
@@ -220,6 +287,101 @@ export class GeminiAiProvider implements AiTextProvider {
         return {
           model: response.modelVersion || resolvedModel,
           content,
+          usage: extractUsage(response.usageMetadata),
+          latencyMs: Math.max(0, Date.now() - startedAt),
+        };
+      } catch (error) {
+        lastError = error;
+        const canRetry = attempt < this.config.maxRetries && isTransientError(error);
+        if (!canRetry) {
+          throw mapToAiProviderError(error);
+        }
+        await this.sleep(this.computeBackoffMs(attempt));
+      } finally {
+        clearTimeout(timer);
+        externalSignal?.removeEventListener("abort", forwardAbort);
+      }
+    }
+
+    throw mapToAiProviderError(lastError);
+  }
+
+  async generateWithTools(
+    request: AiGenerateWithToolsRequest,
+  ): Promise<AiGenerateWithToolsResponse> {
+    const models = this.requireModelsClient();
+    const timeoutMs = request.timeoutMs ?? this.config.timeoutMs;
+    const startedAt = Date.now();
+    const resolvedModel = this.resolveModel(request.modelTier);
+
+    const functionDeclarations: FunctionDeclaration[] = request.toolDeclarations.map((decl) => ({
+      name: decl.name,
+      description: decl.description,
+      parametersJsonSchema: decl.parametersJsonSchema,
+    }));
+
+    const mode = mapCallingMode(request.toolMode);
+    let lastError: unknown;
+
+    for (let attempt = 0; attempt <= this.config.maxRetries; attempt++) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), timeoutMs);
+      const externalSignal = request.abortSignal;
+      const forwardAbort = () => controller.abort();
+      externalSignal?.addEventListener("abort", forwardAbort, { once: true });
+
+      try {
+        const contents: Content[] = [
+          ...mapHistoryToContents(request.history, request.userMessage),
+          ...mapToolTurnsToContents(request.toolTurns),
+        ];
+
+        const config: GenerateContentConfig = {
+          systemInstruction: request.systemInstruction,
+          temperature: request.temperature ?? this.config.defaultTemperature,
+          maxOutputTokens: request.maxOutputTokens ?? this.config.defaultMaxOutputTokens,
+          httpOptions: { timeout: timeoutMs },
+          abortSignal: controller.signal,
+          tools: functionDeclarations.length > 0 ? [{ functionDeclarations }] : undefined,
+          toolConfig:
+            functionDeclarations.length > 0
+              ? {
+                  functionCallingConfig: {
+                    mode,
+                    allowedFunctionNames:
+                      mode === FunctionCallingConfigMode.ANY
+                        ? request.allowedFunctionNames
+                        : undefined,
+                  },
+                }
+              : undefined,
+        };
+
+        const response = await models.generateContent({
+          model: resolvedModel,
+          contents,
+          config,
+        });
+
+        const functionCalls = extractFunctionCalls(response);
+        const content = response.text?.trim() ?? "";
+
+        if (!content && functionCalls.length === 0) {
+          throw new AiProviderError({
+            code: "AI_EMPTY_RESPONSE",
+            message: "Gemini returned neither text nor tool calls",
+            statusCode: 503,
+            retryable: false,
+          });
+        }
+
+        const rawModelParts = response.candidates?.[0]?.content?.parts;
+
+        return {
+          model: response.modelVersion || resolvedModel,
+          content,
+          functionCalls,
+          rawModelParts,
           usage: extractUsage(response.usageMetadata),
           latencyMs: Math.max(0, Date.now() - startedAt),
         };

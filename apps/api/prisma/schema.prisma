@@ -742,6 +742,7 @@ model ToolCall {
   mcpToolName         String         @map("mcp_tool_name") @db.VarChar(120)
   approvalTier        ApprovalTier   @map("approval_tier")
   status              ToolCallStatus @default(PROPOSED)
+  idempotencyKey      String?        @map("idempotency_key") @db.VarChar(128)
   sanitizedInputJson  Json           @map("sanitized_input_json") @db.JsonB
   sanitizedOutputJson Json?          @map("sanitized_output_json") @db.JsonB
   affectedEntityType  String?        @map("affected_entity_type") @db.VarChar(40)
@@ -757,6 +758,7 @@ model ToolCall {
   user            UserProfile      @relation(fields: [userId], references: [id], onDelete: Cascade)
   approvalRequest ApprovalRequest? @relation(fields: [approvalRequestId], references: [id], onDelete: SetNull)
 
+  @@unique([userId, mcpToolName, idempotencyKey])
   @@index([agentRunId, createdAt])
   @@index([approvalRequestId])
   @@index([userId, mcpToolName, createdAt(sort: Desc)])

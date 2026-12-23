@@ -2,8 +2,12 @@ import type {
   AiChatRequest,
   AiContextPreviewRequest,
   AiReindexNotesRequest,
+  ApprovalDecisionRequest,
+  ApprovalIdParams,
   ConversationIdParams,
+  ListApprovalsQuery,
   ListConversationsQuery,
+  ListToolCallsQuery,
 } from "@lifeos/shared";
 import type { NextFunction, Request, Response } from "express";
 import { sendSuccess } from "../../utils/api-response.js";
@@ -55,6 +59,11 @@ export class AiController {
           onDelta: (delta) => {
             if (!res.writableEnded) {
               writeSseFrame(res, "token", { delta });
+            }
+          },
+          onApprovalProposed: (approval) => {
+            if (!res.writableEnded) {
+              writeSseFrame(res, "plan_proposed", approval);
             }
           },
         });
@@ -128,6 +137,65 @@ export class AiController {
       const params = getValidatedParams<ConversationIdParams>(req);
       const items = await this.aiService.listMessages(actor, params.conversationId);
       sendSuccess(res, req, items, 200);
+    } catch (error) {
+      next(error);
+    }
+  };
+
+  listApprovals = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const actor = getAuthenticatedContext(req);
+      const query = getValidatedQuery<ListApprovalsQuery>(req);
+      const { items, total } = await this.aiService.listApprovals(actor, query);
+      sendSuccess(res, req, items, 200, {
+        page: query.page,
+        limit: query.limit,
+        total,
+      });
+    } catch (error) {
+      next(error);
+    }
+  };
+
+  getApprovalById = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const actor = getAuthenticatedContext(req);
+      const params = getValidatedParams<ApprovalIdParams>(req);
+      const approval = await this.aiService.getApprovalById(actor, params.approvalId);
+      sendSuccess(res, req, approval, 200);
+    } catch (error) {
+      next(error);
+    }
+  };
+
+  decideApproval = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const actor = getAuthenticatedContext(req);
+      const params = getValidatedParams<ApprovalIdParams>(req);
+      const body = getValidatedBody<ApprovalDecisionRequest>(req);
+      const requestId = req.requestId ?? "unknown";
+      const updated = await this.aiService.decideApproval(
+        actor,
+        params.approvalId,
+        body,
+        requestId,
+      );
+      sendSuccess(res, req, updated, 200);
+    } catch (error) {
+      next(error);
+    }
+  };
+
+  listToolCalls = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const actor = getAuthenticatedContext(req);
+      const query = getValidatedQuery<ListToolCallsQuery>(req);
+      const { items, total } = await this.aiService.listToolCalls(actor, query);
+      sendSuccess(res, req, items, 200, {
+        page: query.page,
+        limit: query.limit,
+        total,
+      });
     } catch (error) {
       next(error);
     }

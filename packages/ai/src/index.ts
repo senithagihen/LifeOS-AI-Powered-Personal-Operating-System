@@ -30,3 +30,6 @@ export * from "./gemini/gemini.provider.js";
 export * from "./provider.types.js";
 export * from "./rag/chunker.js";
 export * from "./system-instructions.js";
+export * from "./tools/tool-orchestrator.js";
+export * from "./tools/tool-registry.js";
+export * from "./tools/tool.types.js";

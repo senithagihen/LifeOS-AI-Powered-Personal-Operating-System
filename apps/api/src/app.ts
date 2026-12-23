@@ -35,6 +35,11 @@ import { ContextRetrieverService } from "./modules/ai/context/context-retriever.
 import { NoteRagRepository } from "./modules/ai/rag/note-rag.repository.js";
 import { NoteRagService } from "./modules/ai/rag/note-rag.service.js";
 import type { KnowledgeVectorStorePort } from "./modules/ai/rag/vector-store.port.js";
+import {
+  ToolExecutionRepository,
+  type ToolExecutionRepositoryPort,
+} from "./modules/ai/tools/tool-executor.repository.js";
+import { ToolExecutorService } from "./modules/ai/tools/tool-executor.service.js";
 import { AnalyticsController } from "./modules/analytics/analytics.controller.js";
 import { registerAnalyticsOpenApi } from "./modules/analytics/analytics.openapi.js";
 import {
@@ -110,6 +115,7 @@ export interface CreateAppDeps {
   aiEmbeddingProvider?: AiEmbeddingProvider;
   knowledgeVectorStore?: KnowledgeVectorStorePort;
   contextRetrieverRepository?: ContextRetrieverRepositoryPort;
+  toolExecutionRepository?: ToolExecutionRepositoryPort;
   resolveClerkAuth?: ClerkAuthResolver;
 }
 
@@ -131,7 +137,8 @@ export function createApp(deps: CreateAppDeps = {}): Express {
     !deps.analyticsRepository ||
     !deps.aiRepository ||
     !deps.knowledgeVectorStore ||
-    !deps.contextRetrieverRepository;
+    !deps.contextRetrieverRepository ||
+    !deps.toolExecutionRepository;
   const prisma = needsPrisma ? getPrismaClient() : undefined;
 
   const userProfileRepo = deps.userProfileRepository ?? new UserProfileRepository(prisma!);
@@ -147,6 +154,7 @@ export function createApp(deps: CreateAppDeps = {}): Express {
   const aiRepo = deps.aiRepository ?? new AiRepository(prisma!);
   const vectorStore = deps.knowledgeVectorStore ?? new NoteRagRepository(prisma!);
   const contextRepo = deps.contextRetrieverRepository ?? new ContextRetrieverRepository(prisma!);
+  const toolExecRepo = deps.toolExecutionRepository ?? new ToolExecutionRepository(prisma!);
   const aiProvider =
     deps.aiProvider ??
     createGeminiAiProvider({
@@ -176,12 +184,26 @@ export function createApp(deps: CreateAppDeps = {}): Express {
   const notesService = new NotesService(noteRepo, noteRagService);
   const notificationsService = new NotificationsService(notificationRepo);
   const analyticsService = new AnalyticsService(analyticsRepo);
+  const toolExecutorService = new ToolExecutorService(
+    toolExecRepo,
+    {
+      tasksService,
+      projectsService,
+      calendarService,
+      goalsService,
+      habitsService,
+      notesService,
+      noteRagService,
+    },
+    logger,
+  );
   const aiService = new AiService(
     aiRepo,
     aiProvider,
     logger,
     contextRetrieverService,
     noteRagService,
+    toolExecutorService,
   );
 
   const healthController = new HealthController(healthService);

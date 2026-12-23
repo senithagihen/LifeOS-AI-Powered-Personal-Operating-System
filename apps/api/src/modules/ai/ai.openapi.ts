@@ -7,8 +7,14 @@ import {
   AiMessageDtoSchema,
   AiReindexNotesDtoSchema,
   AiReindexNotesRequestSchema,
+  ApprovalDecisionRequestSchema,
+  ApprovalIdParamsSchema,
+  ApprovalRequestDtoSchema,
   ConversationIdParamsSchema,
+  ListApprovalsQuerySchema,
   ListConversationsQuerySchema,
+  ListToolCallsQuerySchema,
+  ToolCallRecordDtoSchema,
 } from "@lifeos/shared";
 import { z } from "zod";
 import type { OpenApiRegistry } from "../../config/openapi.js";
@@ -22,6 +28,9 @@ export function registerAiOpenApi(registry: OpenApiRegistry): void {
   registry.registerSchema("AiReindexNotes", AiReindexNotesDtoSchema);
   registry.registerSchema("AiConversation", AiConversationDtoSchema);
   registry.registerSchema("AiMessage", AiMessageDtoSchema);
+  registry.registerSchema("ApprovalRequest", ApprovalRequestDtoSchema);
+  registry.registerSchema("ApprovalDecisionRequest", ApprovalDecisionRequestSchema);
+  registry.registerSchema("ToolCallRecord", ToolCallRecordDtoSchema);
 
   registry.registerEndpoint({
     method: "post",
@@ -80,6 +89,63 @@ export function registerAiOpenApi(registry: OpenApiRegistry): void {
     paramsSchema: ConversationIdParamsSchema,
     responses: {
       200: { description: "Ordered conversation messages", schema: z.array(AiMessageDtoSchema) },
+    },
+  });
+
+  registry.registerEndpoint({
+    method: "get",
+    path: "/ai/approvals",
+    tags: ["AI Assistant"],
+    summary: "List AI action approval requests for the authenticated user",
+    querySchema: ListApprovalsQuerySchema,
+    responses: {
+      200: {
+        description: "Paginated approval requests",
+        schema: z.array(ApprovalRequestDtoSchema),
+      },
+    },
+  });
+
+  registry.registerEndpoint({
+    method: "get",
+    path: "/ai/approvals/{approvalId}",
+    tags: ["AI Assistant"],
+    summary: "Get details of an owned AI approval request",
+    paramsSchema: ApprovalIdParamsSchema,
+    responses: {
+      200: { description: "Approval request details", schema: ApprovalRequestDtoSchema },
+      404: { description: "Approval request not found" },
+    },
+  });
+
+  registry.registerEndpoint({
+    method: "post",
+    path: "/ai/approvals/{approvalId}/decision",
+    tags: ["AI Assistant"],
+    summary: "Approve (and execute) or reject a pending AI tool action plan",
+    paramsSchema: ApprovalIdParamsSchema,
+    bodySchema: ApprovalDecisionRequestSchema,
+    responses: {
+      200: {
+        description: "Updated approval request with execution outcome",
+        schema: ApprovalRequestDtoSchema,
+      },
+      404: { description: "Approval request not found" },
+      409: { description: "Approval request expired or already processed" },
+    },
+  });
+
+  registry.registerEndpoint({
+    method: "get",
+    path: "/ai/tool-calls",
+    tags: ["AI Assistant"],
+    summary: "List recorded AI tool executions and proposals for the authenticated user",
+    querySchema: ListToolCallsQuerySchema,
+    responses: {
+      200: {
+        description: "Paginated tool execution audit records",
+        schema: z.array(ToolCallRecordDtoSchema),
+      },
     },
   });
 }

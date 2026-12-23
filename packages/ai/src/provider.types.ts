@@ -7,6 +7,36 @@ export interface AiConversationTurn {
   content: string;
 }
 
+export interface AiModelFunctionCall {
+  id?: string;
+  name: string;
+  args: Record<string, unknown>;
+}
+
+export interface AiToolDeclaration {
+  name: string;
+  description: string;
+  parametersJsonSchema: Record<string, unknown>;
+}
+
+export type AiToolTurnMessage =
+  | {
+      role: "model";
+      text?: string;
+      functionCalls: AiModelFunctionCall[];
+      rawParts?: unknown[];
+    }
+  | {
+      role: "user";
+      functionResponses: Array<{
+        id?: string;
+        name: string;
+        response: Record<string, unknown>;
+      }>;
+    };
+
+export type AiToolCallingMode = "AUTO" | "ANY" | "NONE";
+
 export interface AiGenerateRequest {
   modelTier: AiModelTier;
   systemInstruction: string;
@@ -18,9 +48,25 @@ export interface AiGenerateRequest {
   abortSignal?: AbortSignal;
 }
 
+export interface AiGenerateWithToolsRequest extends AiGenerateRequest {
+  toolDeclarations: AiToolDeclaration[];
+  toolTurns?: AiToolTurnMessage[];
+  toolMode?: AiToolCallingMode;
+  allowedFunctionNames?: string[];
+}
+
 export interface AiGenerateResponse {
   model: string;
   content: string;
+  usage: AiTokenUsage;
+  latencyMs: number;
+}
+
+export interface AiGenerateWithToolsResponse {
+  model: string;
+  content: string;
+  functionCalls: AiModelFunctionCall[];
+  rawModelParts?: unknown[];
   usage: AiTokenUsage;
   latencyMs: number;
 }
@@ -68,5 +114,6 @@ export interface AiTextProvider {
   readonly providerName: string;
   resolveModel(tier: AiModelTier): string;
   generateText(request: AiGenerateRequest): Promise<AiGenerateResponse>;
+  generateWithTools?(request: AiGenerateWithToolsRequest): Promise<AiGenerateWithToolsResponse>;
   streamText(request: AiGenerateRequest): AsyncGenerator<AiStreamChunk>;
 }
