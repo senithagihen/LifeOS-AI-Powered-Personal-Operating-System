@@ -5,6 +5,7 @@ export * from "./schemas/calendar.schema.js";
 export * from "./schemas/common.schema.js";
 export * from "./schemas/goal.schema.js";
 export * from "./schemas/habit.schema.js";
+export * from "./schemas/mcp.schema.js";
 export * from "./schemas/note.schema.js";
 export * from "./schemas/notification.schema.js";
 export * from "./schemas/project.schema.js";
