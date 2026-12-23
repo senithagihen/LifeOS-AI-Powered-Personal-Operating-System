@@ -1,3 +1,4 @@
+import { createGeminiAiProvider, type AiTextProvider } from "@lifeos/ai";
 import { API_V1_PREFIX } from "@lifeos/shared";
 import express, { type Express } from "express";
 import type { Logger } from "pino";
@@ -14,9 +15,13 @@ import {
   type ClerkAuthResolver,
 } from "./middleware/clerk-auth.js";
 import { createErrorHandler, notFoundHandler } from "./middleware/error-handler.js";
-import { createApiRateLimiter } from "./middleware/rate-limit.js";
+import { createAiRateLimiter, createApiRateLimiter } from "./middleware/rate-limit.js";
 import { createRequestLoggerMiddleware } from "./middleware/request-logger.js";
 import { createSecurityMiddleware } from "./middleware/security.js";
+import { AiController } from "./modules/ai/ai.controller.js";
+import { registerAiOpenApi } from "./modules/ai/ai.openapi.js";
+import { AiRepository, type AiRepositoryPort } from "./modules/ai/ai.repository.js";
+import { AiService } from "./modules/ai/ai.service.js";
 import { AnalyticsController } from "./modules/analytics/analytics.controller.js";
 import { registerAnalyticsOpenApi } from "./modules/analytics/analytics.openapi.js";
 import {
@@ -87,6 +92,8 @@ export interface CreateAppDeps {
   noteRepository?: NoteRepositoryPort;
   notificationRepository?: NotificationRepositoryPort;
   analyticsRepository?: AnalyticsRepositoryPort;
+  aiRepository?: AiRepositoryPort;
+  aiProvider?: AiTextProvider;
   resolveClerkAuth?: ClerkAuthResolver;
 }
 
@@ -105,7 +112,8 @@ export function createApp(deps: CreateAppDeps = {}): Express {
     !deps.calendarRepository ||
     !deps.noteRepository ||
     !deps.notificationRepository ||
-    !deps.analyticsRepository;
+    !deps.analyticsRepository ||
+    !deps.aiRepository;
   const prisma = needsPrisma ? getPrismaClient() : undefined;
 
   const userProfileRepo = deps.userProfileRepository ?? new UserProfileRepository(prisma!);
@@ -118,6 +126,16 @@ export function createApp(deps: CreateAppDeps = {}): Express {
   const noteRepo = deps.noteRepository ?? new NoteRepository(prisma!);
   const notificationRepo = deps.notificationRepository ?? new NotificationRepository(prisma!);
   const analyticsRepo = deps.analyticsRepository ?? new AnalyticsRepository(prisma!);
+  const aiRepo = deps.aiRepository ?? new AiRepository(prisma!);
+  const aiProvider =
+    deps.aiProvider ??
+    createGeminiAiProvider({
+      apiKey: env.geminiApiKey,
+      fastModel: env.geminiModelFast,
+      reasoningModel: env.geminiModelReasoning,
+      timeoutMs: env.geminiTimeoutMs,
+      maxRetries: env.geminiMaxRetries,
+    });
 
   const healthService = new HealthService(checkDatabase);
   const authContextService = new AuthContextService(userProfileRepo);
@@ -130,6 +148,7 @@ export function createApp(deps: CreateAppDeps = {}): Express {
   const notesService = new NotesService(noteRepo);
   const notificationsService = new NotificationsService(notificationRepo);
   const analyticsService = new AnalyticsService(analyticsRepo);
+  const aiService = new AiService(aiRepo, aiProvider, logger);
 
   const healthController = new HealthController(healthService);
   const authController = new AuthController();
@@ -142,6 +161,7 @@ export function createApp(deps: CreateAppDeps = {}): Express {
   const notesController = new NotesController(notesService);
   const notificationsController = new NotificationsController(notificationsService);
   const analyticsController = new AnalyticsController(analyticsService);
+  const aiController = new AiController(aiService);
 
   const openApiRegistry = new OpenApiRegistry();
   registerUsersOpenApi(openApiRegistry);
@@ -153,12 +173,17 @@ export function createApp(deps: CreateAppDeps = {}): Express {
   registerNotesOpenApi(openApiRegistry);
   registerNotificationsOpenApi(openApiRegistry);
   registerAnalyticsOpenApi(openApiRegistry);
+  registerAiOpenApi(openApiRegistry);
 
   const requireClerkAuth = createRequireClerkAuthMiddleware({
     clerkEnabled: Boolean(env.clerkSecretKey),
     resolveAuth: deps.resolveClerkAuth,
   });
   const requireAuthContext = createAuthContextMiddleware(authContextService);
+  const aiRateLimiter = createAiRateLimiter({
+    windowMs: env.aiRateLimitWindowMs,
+    maxRequests: env.aiRateLimitMaxRequests,
+  });
 
   const app = express();
   app.disable("x-powered-by");
@@ -194,6 +219,8 @@ export function createApp(deps: CreateAppDeps = {}): Express {
       notesController,
       notificationsController,
       analyticsController,
+      aiController,
+      aiRateLimiter,
       requireAuth: [requireClerkAuth, requireAuthContext],
       openApiRegistry,
     }),

@@ -1,3 +1,4 @@
+export * from "./schemas/ai.schema.js";
 export * from "./schemas/analytics.schema.js";
 export * from "./schemas/calendar.schema.js";
 export * from "./schemas/common.schema.js";

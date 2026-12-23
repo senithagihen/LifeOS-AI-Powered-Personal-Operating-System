@@ -4,6 +4,8 @@ import type { AuthController } from "../controllers/auth.controller.js";
 import type { HealthController } from "../controllers/health.controller.js";
 import type { AnalyticsController } from "../modules/analytics/analytics.controller.js";
 import { createAnalyticsRouter } from "../modules/analytics/analytics.routes.js";
+import type { AiController } from "../modules/ai/ai.controller.js";
+import { createAiRouter } from "../modules/ai/ai.routes.js";
 import type { CalendarController } from "../modules/calendar/calendar.controller.js";
 import { createCalendarRouter } from "../modules/calendar/calendar.routes.js";
 import type { GoalsController } from "../modules/goals/goals.controller.js";
@@ -36,6 +38,8 @@ export interface ApiV1RouterDeps {
   notesController: NotesController;
   notificationsController: NotificationsController;
   analyticsController: AnalyticsController;
+  aiController: AiController;
+  aiRateLimiter: RequestHandler;
   requireAuth: RequestHandler[];
   openApiRegistry: OpenApiRegistry;
 }
@@ -61,6 +65,7 @@ export function createApiV1Router(deps: ApiV1RouterDeps): Router {
     createNotificationsRouter(deps.notificationsController, deps.requireAuth),
   );
   router.use("/analytics", createAnalyticsRouter(deps.analyticsController, deps.requireAuth));
+  router.use("/ai", createAiRouter(deps.aiController, deps.requireAuth, deps.aiRateLimiter));
 
   return router;
 }

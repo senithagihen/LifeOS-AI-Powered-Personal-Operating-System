@@ -19,3 +19,8 @@ export const AIModelConfigSchema = z.object({
 });
 
 export type AIModelConfig = z.infer<typeof AIModelConfigSchema>;
+
+export * from "./gemini/gemini.config.js";
+export * from "./gemini/gemini.provider.js";
+export * from "./provider.types.js";
+export * from "./system-instructions.js";

@@ -14,6 +14,13 @@ const RawEnvSchema = z
     CLERK_WEBHOOK_SIGNING_SECRET: z.string().optional(),
     RATE_LIMIT_WINDOW_MS: z.coerce.number().int().min(1000).default(60_000),
     RATE_LIMIT_MAX_REQUESTS: z.coerce.number().int().min(1).default(120),
+    GEMINI_API_KEY: z.string().optional(),
+    GEMINI_MODEL_FAST: z.string().trim().min(1).default("gemini-2.5-flash"),
+    GEMINI_MODEL_REASONING: z.string().trim().min(1).default("gemini-2.5-pro"),
+    GEMINI_TIMEOUT_MS: z.coerce.number().int().min(1000).max(120_000).default(25_000),
+    GEMINI_MAX_RETRIES: z.coerce.number().int().min(0).max(5).default(2),
+    AI_RATE_LIMIT_WINDOW_MS: z.coerce.number().int().min(1000).default(60_000),
+    AI_RATE_LIMIT_MAX_REQUESTS: z.coerce.number().int().min(1).default(20),
   })
   .superRefine((data, ctx) => {
     if (data.NODE_ENV === "production") {
@@ -45,6 +52,13 @@ export interface AppEnv {
   clerkWebhookSigningSecret?: string;
   rateLimitWindowMs: number;
   rateLimitMaxRequests: number;
+  geminiApiKey?: string;
+  geminiModelFast: string;
+  geminiModelReasoning: string;
+  geminiTimeoutMs: number;
+  geminiMaxRetries: number;
+  aiRateLimitWindowMs: number;
+  aiRateLimitMaxRequests: number;
 }
 
 export function parseEnv(raw: Record<string, string | undefined>): AppEnv {
@@ -82,6 +96,16 @@ export function parseEnv(raw: Record<string, string | undefined>): AppEnv {
         : undefined,
     rateLimitWindowMs: parsed.RATE_LIMIT_WINDOW_MS,
     rateLimitMaxRequests: parsed.RATE_LIMIT_MAX_REQUESTS,
+    geminiApiKey:
+      parsed.GEMINI_API_KEY && parsed.GEMINI_API_KEY.trim().length > 0
+        ? parsed.GEMINI_API_KEY.trim()
+        : undefined,
+    geminiModelFast: parsed.GEMINI_MODEL_FAST,
+    geminiModelReasoning: parsed.GEMINI_MODEL_REASONING,
+    geminiTimeoutMs: parsed.GEMINI_TIMEOUT_MS,
+    geminiMaxRetries: parsed.GEMINI_MAX_RETRIES,
+    aiRateLimitWindowMs: parsed.AI_RATE_LIMIT_WINDOW_MS,
+    aiRateLimitMaxRequests: parsed.AI_RATE_LIMIT_MAX_REQUESTS,
   };
 }
 
