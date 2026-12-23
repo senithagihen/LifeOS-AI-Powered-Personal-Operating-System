@@ -7,8 +7,12 @@ const RawEnvSchema = z
     NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
     PORT: z.coerce.number().int().min(1).max(65535).default(4000),
     LOG_LEVEL: z.enum(LOG_LEVELS).default("info"),
+    TRUST_PROXY: z.coerce.number().int().min(0).max(10).default(1),
     CORS_ORIGINS: z.string().default("http://localhost:3000"),
     DATABASE_URL: z.string().optional(),
+    DB_POOL_MAX: z.coerce.number().int().min(1).max(100).default(10),
+    DB_IDLE_TIMEOUT_MS: z.coerce.number().int().min(1000).max(300_000).default(30_000),
+    DB_CONNECTION_TIMEOUT_MS: z.coerce.number().int().min(500).max(60_000).default(5_000),
     CLERK_SECRET_KEY: z.string().optional(),
     CLERK_PUBLISHABLE_KEY: z.string().optional(),
     CLERK_WEBHOOK_SIGNING_SECRET: z.string().optional(),
@@ -38,6 +42,17 @@ const RawEnvSchema = z
           message: "CLERK_SECRET_KEY is required in production",
         });
       }
+      if (
+        data.CORS_ORIGINS.split(",")
+          .map((o) => o.trim())
+          .includes("*")
+      ) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["CORS_ORIGINS"],
+          message: "Wildcard '*' is forbidden in CORS_ORIGINS when credentials are enabled",
+        });
+      }
     }
   });
 
@@ -45,8 +60,12 @@ export interface AppEnv {
   nodeEnv: "development" | "test" | "production";
   port: number;
   logLevel: (typeof LOG_LEVELS)[number];
+  trustProxy: number;
   corsOrigins: string[];
   databaseUrl: string;
+  dbPoolMax: number;
+  dbIdleTimeoutMs: number;
+  dbConnectionTimeoutMs: number;
   clerkSecretKey?: string;
   clerkPublishableKey?: string;
   clerkWebhookSigningSecret?: string;
@@ -77,11 +96,15 @@ export function parseEnv(raw: Record<string, string | undefined>): AppEnv {
     nodeEnv: parsed.NODE_ENV,
     port: parsed.PORT,
     logLevel: parsed.NODE_ENV === "test" ? "silent" : parsed.LOG_LEVEL,
+    trustProxy: parsed.TRUST_PROXY,
     corsOrigins,
     databaseUrl:
       parsed.DATABASE_URL && parsed.DATABASE_URL.trim().length > 0
         ? parsed.DATABASE_URL.trim()
         : defaultDatabaseUrl,
+    dbPoolMax: parsed.DB_POOL_MAX,
+    dbIdleTimeoutMs: parsed.DB_IDLE_TIMEOUT_MS,
+    dbConnectionTimeoutMs: parsed.DB_CONNECTION_TIMEOUT_MS,
     clerkSecretKey:
       parsed.CLERK_SECRET_KEY && parsed.CLERK_SECRET_KEY.trim().length > 0
         ? parsed.CLERK_SECRET_KEY.trim()

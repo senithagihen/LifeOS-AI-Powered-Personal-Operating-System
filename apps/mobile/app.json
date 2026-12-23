@@ -8,9 +8,12 @@
     "scheme": "lifeos",
     "userInterfaceStyle": "automatic",
     "ios": {
+      "bundleIdentifier": "app.lifeos.mobile",
+      "supportsTablet": true,
       "icon": "./assets/expo.icon"
     },
     "android": {
+      "package": "app.lifeos.mobile",
       "adaptiveIcon": {
         "backgroundColor": "#E6F4FE",
         "foregroundImage": "./assets/images/android-icon-foreground.png",

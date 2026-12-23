@@ -10,9 +10,32 @@ interface PrismaBundle {
 
 let bundle: PrismaBundle | undefined;
 
-export function createPrismaBundle(databaseUrl: string): PrismaBundle {
+export interface PrismaPoolOptions {
+  max?: number;
+  idleTimeoutMillis?: number;
+  connectionTimeoutMillis?: number;
+}
+
+export function createPrismaBundle(
+  databaseUrl: string,
+  poolOptions: PrismaPoolOptions = {},
+): PrismaBundle {
   const pool = new pg.Pool({
     connectionString: databaseUrl,
+    max: poolOptions.max ?? 10,
+    idleTimeoutMillis: poolOptions.idleTimeoutMillis ?? 30_000,
+    connectionTimeoutMillis: poolOptions.connectionTimeoutMillis ?? 5_000,
+  });
+  pool.on("error", (err) => {
+    process.stderr.write(
+      `${JSON.stringify({
+        timestamp: new Date().toISOString(),
+        level: "error",
+        service: "lifeos-api",
+        event: "db.pool.error",
+        message: err.message,
+      })}\n`,
+    );
   });
   const adapter = new PrismaPg(pool);
   const client = new PrismaClient({ adapter });
@@ -22,7 +45,11 @@ export function createPrismaBundle(databaseUrl: string): PrismaBundle {
 export function getPrismaClient(): PrismaClient {
   if (!bundle) {
     const env = getEnv();
-    bundle = createPrismaBundle(env.databaseUrl);
+    bundle = createPrismaBundle(env.databaseUrl, {
+      max: env.dbPoolMax,
+      idleTimeoutMillis: env.dbIdleTimeoutMs,
+      connectionTimeoutMillis: env.dbConnectionTimeoutMs,
+    });
   }
   return bundle.client;
 }

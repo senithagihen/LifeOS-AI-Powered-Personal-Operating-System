@@ -276,7 +276,7 @@ export function createApp(deps: CreateAppDeps = {}): Express {
 
   const app = express();
   app.disable("x-powered-by");
-  app.set("trust proxy", 1);
+  app.set("trust proxy", env.trustProxy);
 
   app.use(createRequestLoggerMiddleware(logger));
   app.use(createSecurityMiddleware(env.corsOrigins));
