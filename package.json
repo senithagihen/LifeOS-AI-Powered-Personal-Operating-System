@@ -21,6 +21,9 @@
     "format:check": "prettier --check \"**/*.{ts,tsx,js,jsx,mjs,cjs,json,md,yaml,yml}\"",
     "db:generate": "pnpm --filter @lifeos/api db:generate",
     "db:validate": "pnpm --filter @lifeos/api db:validate",
+    "db:migrate": "pnpm --filter @lifeos/api db:migrate",
+    "db:migrate:deploy": "pnpm --filter @lifeos/api db:migrate:deploy",
+    "db:seed": "pnpm --filter @lifeos/api db:seed",
     "clean": "turbo run clean"
   },
   "devDependencies": {
