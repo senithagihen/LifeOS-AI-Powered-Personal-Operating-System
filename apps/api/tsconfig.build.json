@@ -1,9 +1,10 @@
 {
-  "extends": "@lifeos/config/tsconfig/node.json",
+  "extends": "./tsconfig.json",
   "compilerOptions": {
     "rootDir": "src",
-    "outDir": "dist"
+    "outDir": "dist",
+    "noEmit": false
   },
   "include": ["src/**/*.ts"],
-  "exclude": ["node_modules", "dist", "prisma.config.ts", "src/__tests__"]
+  "exclude": ["node_modules", "dist", "prisma.config.ts", "src/**/__tests__/**"]
 }
