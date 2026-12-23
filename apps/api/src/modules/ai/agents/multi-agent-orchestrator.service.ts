@@ -3,6 +3,7 @@ import {
   buildSystemInstructionFromContextXml,
   createDeterministicExecutionPlan,
   resolveActionPlanConflicts,
+  sanitizeUserDataFence,
   type AiTextProvider,
   type CalendarSlotWindow,
   type ExistingCalendarSpan,
@@ -527,19 +528,19 @@ function buildOrchestratorSynthesisContext(params: {
 
   for (const out of params.specialistOutputs) {
     sections.push(`[Agent: ${out.agentName} | Status: ${out.status}]`);
-    sections.push(`Summary: ${out.summary}`);
+    sections.push(`Summary: ${sanitizeUserDataFence(out.summary)}`);
     for (const insight of out.insights.slice(0, 6)) {
-      sections.push(`- Insight: ${insight}`);
+      sections.push(`- Insight: ${sanitizeUserDataFence(insight)}`);
     }
     for (const warn of out.warnings.slice(0, 4)) {
-      sections.push(`- Warning: ${warn}`);
+      sections.push(`- Warning: ${sanitizeUserDataFence(warn)}`);
     }
   }
 
   if (params.conflictResult.conflicts.length > 0) {
     sections.push("[Conflicts Resolved]");
     for (const c of params.conflictResult.conflicts) {
-      sections.push(`- (${c.kind}) ${c.description}`);
+      sections.push(`- (${c.kind}) ${sanitizeUserDataFence(c.description)}`);
     }
   }
 
@@ -551,7 +552,7 @@ function buildOrchestratorSynthesisContext(params: {
       "CRITICAL: None of the actions below have been executed yet. Present them clearly as a proposed plan awaiting the user's explicit approval.",
     );
     for (const action of params.pendingApproval.actions) {
-      sections.push(`- Proposed (${action.toolName}): ${action.summary}`);
+      sections.push(`- Proposed (${action.toolName}): ${sanitizeUserDataFence(action.summary)}`);
     }
   } else {
     sections.push("[No state-changing actions staged]");
@@ -560,7 +561,7 @@ function buildOrchestratorSynthesisContext(params: {
   if (params.partialFailures.length > 0) {
     sections.push("[Partial Failures]");
     for (const pf of params.partialFailures) {
-      sections.push(`- ${pf.agentName} (${pf.status}): ${pf.message}`);
+      sections.push(`- ${pf.agentName} (${pf.status}): ${sanitizeUserDataFence(pf.message)}`);
     }
   }
 

@@ -55,8 +55,7 @@ export function extractAuthContextFromExtra(
 }
 
 export function requireScope(auth: McpUserAuthContext, requiredScope: string): void {
-  if (auth.scopes.length === 0) return;
-  if (!auth.scopes.includes(requiredScope) && !auth.scopes.includes("mcp:read")) {
+  if (!auth.scopes.includes(requiredScope)) {
     throw new McpError(
       ErrorCode.InvalidRequest,
       `Forbidden: missing required scope '${requiredScope}'`,

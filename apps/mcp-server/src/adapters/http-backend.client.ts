@@ -142,7 +142,7 @@ export class HttpLifeOsBackendClient implements LifeOsBackendPort {
       input.endAt ??
       new Date(new Date(startAt).getTime() + input.daysAhead * 24 * 60 * 60 * 1000).toISOString();
 
-    const res = await this.requestJson<CalendarEventDto[]>(auth.token, "/calendar/events", {
+    const res = await this.requestJson<CalendarEventDto[]>(auth.token, "/calendar-events", {
       startAt,
       endAt,
       eventType: input.eventType,

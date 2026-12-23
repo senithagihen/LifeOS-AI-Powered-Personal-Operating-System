@@ -11,8 +11,29 @@ import type {
 } from "./context.types.js";
 import { estimateTokens, truncateToTokenBudget } from "./token-estimator.js";
 
+const UNTRUSTED_FENCE_TAG_REGEX =
+  /<\/?(user_data|system|instructions?|prompt|tool_call|function_call|developer|assistant)[^>]*>/gi;
+
+function stripControlCharacters(text: string): string {
+  let result = "";
+  for (let i = 0; i < text.length; i += 1) {
+    const code = text.charCodeAt(i);
+    if (
+      code <= 0x08 ||
+      code === 0x0b ||
+      code === 0x0c ||
+      (code >= 0x0e && code <= 0x1f) ||
+      code === 0x7f
+    ) {
+      continue;
+    }
+    result += text[i];
+  }
+  return result;
+}
+
 export function sanitizeUserDataFence(text: string): string {
-  return text.replace(/<\/?user_data[^>]*>/gi, "").trim();
+  return stripControlCharacters(text).replace(UNTRUSTED_FENCE_TAG_REGEX, "").trim();
 }
 
 export interface QueryDomainWeights {

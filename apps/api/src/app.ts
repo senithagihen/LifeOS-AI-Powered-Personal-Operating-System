@@ -288,6 +288,11 @@ export function createApp(deps: CreateAppDeps = {}): Express {
     app.use(createClerkSessionMiddleware(env));
   }
 
+  const sensitiveRateLimiter = createAiRateLimiter({
+    windowMs: env.aiRateLimitWindowMs,
+    maxRequests: Math.min(env.aiRateLimitMaxRequests, 10),
+  });
+
   app.get("/health", healthController.getLiveness);
 
   app.use(
@@ -306,6 +311,8 @@ export function createApp(deps: CreateAppDeps = {}): Express {
       analyticsController,
       aiController,
       aiRateLimiter,
+      sensitiveRateLimiter,
+      enableOpenApiDocs: env.nodeEnv !== "production",
       requireAuth: [requireClerkAuth, requireAuthContext],
       openApiRegistry,
     }),

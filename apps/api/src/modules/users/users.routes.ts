@@ -10,8 +10,10 @@ import type { UsersController } from "./users.controller.js";
 export function createUsersRouter(
   controller: UsersController,
   requireAuth: RequestHandler[],
+  sensitiveRateLimiter?: RequestHandler,
 ): Router {
   const router = Router();
+  const limitMiddleware: RequestHandler[] = sensitiveRateLimiter ? [sensitiveRateLimiter] : [];
 
   router.use(...requireAuth);
 
@@ -22,8 +24,13 @@ export function createUsersRouter(
     validateRequest({ body: CompleteOnboardingSchema }),
     controller.completeOnboarding,
   );
-  router.get("/me/export", controller.exportData);
-  router.delete("/me", validateRequest({ body: DeleteAccountSchema }), controller.deleteAccount);
+  router.get("/me/export", ...limitMiddleware, controller.exportData);
+  router.delete(
+    "/me",
+    ...limitMiddleware,
+    validateRequest({ body: DeleteAccountSchema }),
+    controller.deleteAccount,
+  );
 
   return router;
 }

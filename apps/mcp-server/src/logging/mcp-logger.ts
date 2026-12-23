@@ -1,3 +1,5 @@
+import { redactSensitivePatterns } from "../security/sanitizer.js";
+
 export type McpLogLevel = "info" | "warn" | "error";
 
 export interface McpLogMetadata {
@@ -43,7 +45,7 @@ export class StderrMcpLogger implements McpLoggerPort {
       errorCode: meta.errorCode,
       durationMs: meta.durationMs,
       resultCount: meta.resultCount,
-      message,
+      message: redactSensitivePatterns(message),
     };
     process.stderr.write(`${JSON.stringify(safePayload)}\n`);
   }

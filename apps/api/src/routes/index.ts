@@ -40,6 +40,8 @@ export interface ApiV1RouterDeps {
   analyticsController: AnalyticsController;
   aiController: AiController;
   aiRateLimiter: RequestHandler;
+  sensitiveRateLimiter?: RequestHandler;
+  enableOpenApiDocs?: boolean;
   requireAuth: RequestHandler[];
   openApiRegistry: OpenApiRegistry;
 }
@@ -48,12 +50,17 @@ export function createApiV1Router(deps: ApiV1RouterDeps): Router {
   const router = Router();
 
   router.use(createHealthRouter(deps.healthController));
-  router.use(createDocsRouter(() => deps.openApiRegistry.buildDocument()));
+  if (deps.enableOpenApiDocs !== false) {
+    router.use(createDocsRouter(() => deps.openApiRegistry.buildDocument()));
+  }
   router.use(
     "/auth",
     createAuthRouter({ controller: deps.authController, requireAuth: deps.requireAuth }),
   );
-  router.use("/users", createUsersRouter(deps.usersController, deps.requireAuth));
+  router.use(
+    "/users",
+    createUsersRouter(deps.usersController, deps.requireAuth, deps.sensitiveRateLimiter),
+  );
   router.use("/projects", createProjectsRouter(deps.projectsController, deps.requireAuth));
   router.use("/tasks", createTasksRouter(deps.tasksController, deps.requireAuth));
   router.use("/goals", createGoalsRouter(deps.goalsController, deps.requireAuth));

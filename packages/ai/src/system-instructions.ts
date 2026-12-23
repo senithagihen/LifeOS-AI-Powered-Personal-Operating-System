@@ -1,3 +1,5 @@
+import { sanitizeUserDataFence } from "./context/context-prioritizer.js";
+
 export interface UserContextSummary {
   displayName: string;
   timezone: string;
@@ -12,7 +14,7 @@ export interface UserContextSummary {
 }
 
 function sanitizeUntrustedText(text: string): string {
-  return text.replace(/<\/?user_data[^>]*>/gi, "").slice(0, 240);
+  return sanitizeUserDataFence(text).slice(0, 240);
 }
 
 export function buildLifeOsPolicyHeader(options?: { toolsEnabled?: boolean }): string {

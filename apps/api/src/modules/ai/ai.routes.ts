@@ -63,6 +63,7 @@ export function createAiRouter(
   );
   router.post(
     "/approvals/:approvalId/decision",
+    aiRateLimiter,
     validateRequest({ params: ApprovalIdParamsSchema, body: ApprovalDecisionRequestSchema }),
     controller.decideApproval,
   );
@@ -84,6 +85,7 @@ export function createAiRouter(
   );
   router.post(
     "/runs/:runId/cancel",
+    aiRateLimiter,
     validateRequest({ params: RunIdParamsSchema }),
     controller.cancelRun,
   );

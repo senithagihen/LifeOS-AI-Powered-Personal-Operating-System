@@ -3,15 +3,13 @@ import type { NextFunction, Request, Response } from "express";
 import type { Logger } from "pino";
 
 const REQUEST_ID_HEADER = "x-request-id";
-const MAX_REQUEST_ID_LENGTH = 64;
+const SAFE_REQUEST_ID_REGEX = /^[a-zA-Z0-9._-]{1,64}$/;
 
 export function createRequestLoggerMiddleware(logger: Logger) {
   return (req: Request, res: Response, next: NextFunction): void => {
-    const incomingId = req.header(REQUEST_ID_HEADER);
+    const incomingId = req.header(REQUEST_ID_HEADER)?.trim();
     const requestId =
-      incomingId && incomingId.trim().length > 0 && incomingId.length <= MAX_REQUEST_ID_LENGTH
-        ? incomingId.trim()
-        : crypto.randomUUID();
+      incomingId && SAFE_REQUEST_ID_REGEX.test(incomingId) ? incomingId : crypto.randomUUID();
 
     req.requestId = requestId;
     res.setHeader(REQUEST_ID_HEADER, requestId);

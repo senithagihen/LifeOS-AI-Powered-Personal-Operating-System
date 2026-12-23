@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   createAuthenticatedMcpHttpServer,
   createLifeOsMcpServer,
+  HttpLifeOsBackendClient,
   type LifeOsBackendPort,
   type McpLoggerPort,
   type McpLogMetadata,
@@ -614,5 +615,50 @@ describe("LifeOS Dedicated MCP Server (Tools, Resources, Prompts, Security & Tra
       body: JSON.stringify({ jsonrpc: "2.0", id: 99, method: "tools/list" }),
     });
     expect(hijackRes.status).toBe(403);
+  });
+
+  it("enforces non-empty mcp:read scopes and routes HttpLifeOsBackendClient to /api/v1/calendar-events", async () => {
+    const requestedUrls: string[] = [];
+    const mockFetch: typeof fetch = async (input) => {
+      const url = typeof input === "string" ? input : input.toString();
+      requestedUrls.push(url);
+      if (url.includes("/users/me")) {
+        return new Response(JSON.stringify({ data: { id: USER_A.userId, timezone: "UTC" } }), {
+          status: 200,
+        });
+      }
+      return new Response(JSON.stringify({ data: [], meta: { total: 0 } }), { status: 200 });
+    };
+
+    const httpClient = new HttpLifeOsBackendClient("http://localhost:4000", 5000, mockFetch);
+    await httpClient.verifyUserToken("tok-1");
+    await httpClient.getCalendarEvents(USER_A, { daysAhead: 3, limit: 5 });
+
+    expect(requestedUrls.some((u) => u.includes("/api/v1/users/me"))).toBe(true);
+    expect(requestedUrls.some((u) => u.includes("/api/v1/calendar-events"))).toBe(true);
+    expect(requestedUrls.some((u) => u.includes("/api/v1/calendar/events"))).toBe(false);
+
+    // Fail-closed scope enforcement when verifier returns empty scopes []
+    const fx = createTestBackend();
+    const zeroScopeAuth: McpUserAuthContext = {
+      ...USER_A,
+      scopes: [],
+    };
+    const zeroScopeServer = createLifeOsMcpServer({
+      backend: fx.backend,
+      fallbackAuth: zeroScopeAuth,
+    });
+    const client = new Client({ name: "zero-scope-client", version: "1.0.0" });
+    const [ct, st] = InMemoryTransport.createLinkedPair();
+    await zeroScopeServer.connect(st);
+    await client.connect(ct);
+    cleanups.push(async () => {
+      await client.close();
+      await zeroScopeServer.close();
+    });
+
+    const denied = await client.callTool({ name: "search_tasks", arguments: {} });
+    expect(denied.isError).toBe(true);
+    expect(readToolText(denied)).toContain("Forbidden");
   });
 });
