@@ -20,7 +20,13 @@ export const AIModelConfigSchema = z.object({
 
 export type AIModelConfig = z.infer<typeof AIModelConfigSchema>;
 
+export * from "./context/context-prioritizer.js";
+export * from "./context/context.types.js";
+export * from "./context/conversation-summarizer.js";
+export * from "./context/token-estimator.js";
 export * from "./gemini/gemini.config.js";
+export * from "./gemini/gemini.embedding.js";
 export * from "./gemini/gemini.provider.js";
 export * from "./provider.types.js";
+export * from "./rag/chunker.js";
 export * from "./system-instructions.js";

@@ -30,6 +30,7 @@ export interface FailAgentRunInput {
 export interface AiRepositoryPort {
   createConversation(userId: string, title: string): Promise<AiConversationDto>;
   findConversationById(userId: string, conversationId: string): Promise<AiConversationDto | null>;
+  updateConversationSummary(userId: string, conversationId: string, summary: string): Promise<void>;
   listConversations(
     userId: string,
     page: number,
@@ -80,6 +81,7 @@ export class AiRepository implements AiRepositoryPort {
       id: row.id,
       userId: row.userId,
       title: row.title,
+      summary: row.summary,
       isArchived: row.isArchived,
       lastMessageAt: row.lastMessageAt?.toISOString() ?? null,
       createdAt: row.createdAt.toISOString(),
@@ -103,11 +105,26 @@ export class AiRepository implements AiRepositoryPort {
       id: row.id,
       userId: row.userId,
       title: row.title,
+      summary: row.summary,
       isArchived: row.isArchived,
       lastMessageAt: row.lastMessageAt?.toISOString() ?? null,
       createdAt: row.createdAt.toISOString(),
       updatedAt: row.updatedAt.toISOString(),
     };
+  }
+
+  async updateConversationSummary(
+    userId: string,
+    conversationId: string,
+    summary: string,
+  ): Promise<void> {
+    await this.prisma.conversation.updateMany({
+      where: { id: conversationId, userId, deletedAt: null },
+      data: {
+        summary,
+        summaryUpdatedAt: new Date(),
+      },
+    });
   }
 
   async listConversations(
@@ -131,6 +148,7 @@ export class AiRepository implements AiRepositoryPort {
         id: row.id,
         userId: row.userId,
         title: row.title,
+        summary: row.summary,
         isArchived: row.isArchived,
         lastMessageAt: row.lastMessageAt?.toISOString() ?? null,
         createdAt: row.createdAt.toISOString(),

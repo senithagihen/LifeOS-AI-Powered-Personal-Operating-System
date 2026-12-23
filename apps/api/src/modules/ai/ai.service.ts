@@ -1,22 +1,32 @@
 import {
   AiProviderError,
   buildLifeOsSystemInstruction,
+  buildSystemInstructionFromContextXml,
+  partitionConversationTurns,
+  summarizeConversationHistory,
   type AiConversationTurn,
   type AiTextProvider,
 } from "@lifeos/ai";
 import type {
   AiChatRequest,
   AiChatResponseDto,
+  AiContextPreviewDto,
+  AiContextPreviewRequest,
+  AiContextTelemetry,
   AiConversationDto,
   AiMessageDto,
+  AiReindexNotesDto,
   ListConversationsQuery,
 } from "@lifeos/shared";
 import type { Logger } from "pino";
 import type { AuthenticatedUserContext } from "../../types/auth.types.js";
 import { NotFoundError, RateLimitError, ServiceUnavailableError } from "../../utils/errors.js";
 import type { AiRepositoryPort } from "./ai.repository.js";
+import type { ContextRetrieverService } from "./context/context-retriever.service.js";
+import type { NoteRagService } from "./rag/note-rag.service.js";
 
-const MAX_HISTORY_TURNS = 16;
+const MAX_LOADED_HISTORY_MESSAGES = 30;
+const RECENT_VERBATIM_WINDOW = 8;
 
 function buildConversationTitle(firstMessage: string): string {
   const clean = firstMessage.replace(/\s+/g, " ").trim();
@@ -75,6 +85,8 @@ export class AiService {
     private readonly aiRepo: AiRepositoryPort,
     private readonly aiProvider: AiTextProvider,
     private readonly logger: Logger,
+    private readonly contextRetriever?: ContextRetrieverService,
+    private readonly noteRagService?: NoteRagService,
   ) {}
 
   async listConversations(
@@ -95,13 +107,47 @@ export class AiService {
     return this.aiRepo.listRecentMessages(actor.userId, conversationId, 100);
   }
 
+  async previewContext(
+    actor: AuthenticatedUserContext,
+    input: AiContextPreviewRequest,
+  ): Promise<AiContextPreviewDto> {
+    if (!this.contextRetriever) {
+      throw new ServiceUnavailableError("Context retriever is not configured", "AI_UNAVAILABLE");
+    }
+    const assembled = await this.contextRetriever.buildContextForUser({
+      actor,
+      query: input.query,
+      filters: input.filters,
+    });
+    return {
+      telemetry: assembled.telemetry,
+      retrievedNotes: assembled.selectedKnowledgeChunks.map((c) => ({
+        noteId: c.noteId,
+        title: c.title,
+        chunkIndex: c.chunkIndex,
+        headingPath: c.headingPath,
+        score: Number(c.score.toFixed(4)),
+      })),
+    };
+  }
+
+  async reindexNotes(
+    actor: AuthenticatedUserContext,
+    noteIds?: string[],
+  ): Promise<AiReindexNotesDto> {
+    if (!this.noteRagService) {
+      throw new ServiceUnavailableError("RAG service is not configured", "AI_UNAVAILABLE");
+    }
+    return this.noteRagService.reindexUserNotes(actor.userId, noteIds);
+  }
+
   private async prepareTurn(
     actor: AuthenticatedUserContext,
     input: AiChatRequest,
     requestId: string,
   ) {
     let conversation: AiConversationDto;
-    let history: AiConversationTurn[] = [];
+    let rawHistory: AiConversationTurn[] = [];
 
     if (input.conversationId) {
       const existing = await this.aiRepo.findConversationById(actor.userId, input.conversationId);
@@ -112,14 +158,31 @@ export class AiService {
       const priorMessages = await this.aiRepo.listRecentMessages(
         actor.userId,
         conversation.id,
-        MAX_HISTORY_TURNS,
+        MAX_LOADED_HISTORY_MESSAGES,
       );
-      history = mapHistoryMessages(priorMessages);
+      rawHistory = mapHistoryMessages(priorMessages);
     } else {
       conversation = await this.aiRepo.createConversation(
         actor.userId,
         buildConversationTitle(input.message),
       );
+    }
+
+    const { olderTurns, recentTurns } = partitionConversationTurns(
+      rawHistory,
+      RECENT_VERBATIM_WINDOW,
+    );
+
+    let activeSummary = conversation.summary ?? null;
+    if (olderTurns.length > 0) {
+      activeSummary = await summarizeConversationHistory({
+        aiProvider: this.aiProvider,
+        existingSummary: activeSummary,
+        olderTurns,
+      });
+      if (activeSummary) {
+        await this.aiRepo.updateConversationSummary(actor.userId, conversation.id, activeSummary);
+      }
     }
 
     const userMessage = await this.aiRepo.createMessage({
@@ -139,15 +202,34 @@ export class AiService {
       intentSummary: `chat:${input.modelTier}`,
     });
 
-    const contextSummary = await this.aiRepo.fetchUserContextSummary(actor.userId, actor.timezone);
-    const systemInstruction = buildLifeOsSystemInstruction(contextSummary);
+    let systemInstruction: string;
+    let contextTelemetry: AiContextTelemetry | undefined;
+
+    if (this.contextRetriever) {
+      const assembled = await this.contextRetriever.buildContextForUser({
+        actor,
+        query: input.message,
+        filters: input.contextFilters,
+        conversationSummary: activeSummary,
+        summarizedHistoryTurns: olderTurns.length,
+      });
+      systemInstruction = buildSystemInstructionFromContextXml(assembled.contextXml);
+      contextTelemetry = assembled.telemetry;
+    } else {
+      const contextSummary = await this.aiRepo.fetchUserContextSummary(
+        actor.userId,
+        actor.timezone,
+      );
+      systemInstruction = buildLifeOsSystemInstruction(contextSummary);
+    }
 
     return {
       conversation,
-      history,
+      history: recentTurns,
       userMessage,
       runId,
       systemInstruction,
+      contextTelemetry,
       startedAt: Date.now(),
     };
   }
@@ -158,8 +240,15 @@ export class AiService {
     requestId: string,
     abortSignal?: AbortSignal,
   ): Promise<AiChatResponseDto> {
-    const { conversation, history, userMessage, runId, systemInstruction, startedAt } =
-      await this.prepareTurn(actor, input, requestId);
+    const {
+      conversation,
+      history,
+      userMessage,
+      runId,
+      systemInstruction,
+      contextTelemetry,
+      startedAt,
+    } = await this.prepareTurn(actor, input, requestId);
 
     try {
       const generated = await this.aiProvider.generateText({
@@ -181,6 +270,7 @@ export class AiService {
           runId,
           model: generated.model,
           usage: generated.usage,
+          contextTelemetry,
         },
       });
 
@@ -194,7 +284,6 @@ export class AiService {
         durationMs,
       });
 
-      // Privacy-safe metadata log only (never log raw prompt, response text, or credentials)
       this.logger.info(
         {
           event: "ai.chat.completed",
@@ -207,6 +296,8 @@ export class AiService {
           promptTokens: generated.usage.promptTokens,
           completionTokens: generated.usage.completionTokens,
           totalTokens: generated.usage.totalTokens,
+          contextTokens: contextTelemetry?.estimatedContextTokens ?? 0,
+          includedNoteChunks: contextTelemetry?.includedNoteChunks ?? 0,
           durationMs,
           responseChars: generated.content.length,
         },
@@ -221,6 +312,7 @@ export class AiService {
         model: generated.model,
         content: generated.content,
         usage: generated.usage,
+        contextTelemetry,
         createdAt: assistantMessage.createdAt,
       };
     } catch (error) {
@@ -258,10 +350,17 @@ export class AiService {
     requestId: string,
     callbacks: StreamChatCallbacks,
   ): Promise<AiChatResponseDto> {
-    const { conversation, history, userMessage, runId, systemInstruction, startedAt } =
-      await this.prepareTurn(actor, input, requestId);
+    const {
+      conversation,
+      history,
+      userMessage,
+      runId,
+      systemInstruction,
+      contextTelemetry,
+      startedAt,
+    } = await this.prepareTurn(actor, input, requestId);
 
-    callbacks.onStatus("Generating response...");
+    callbacks.onStatus("Retrieving relevant context...");
 
     try {
       let finalResult:
@@ -304,6 +403,7 @@ export class AiService {
           runId,
           model: finalResult.model,
           usage: finalResult.usage,
+          contextTelemetry,
           streamed: true,
         },
       });
@@ -330,6 +430,7 @@ export class AiService {
           promptTokens: finalResult.usage.promptTokens,
           completionTokens: finalResult.usage.completionTokens,
           totalTokens: finalResult.usage.totalTokens,
+          contextTokens: contextTelemetry?.estimatedContextTokens ?? 0,
           durationMs,
           responseChars: finalResult.content.length,
         },
@@ -344,6 +445,7 @@ export class AiService {
         model: finalResult.model,
         content: finalResult.content,
         usage: finalResult.usage,
+        contextTelemetry,
         createdAt: assistantMessage.createdAt,
       };
     } catch (error) {

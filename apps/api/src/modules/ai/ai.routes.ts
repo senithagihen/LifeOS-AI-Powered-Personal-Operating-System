@@ -1,5 +1,7 @@
 import {
   AiChatRequestSchema,
+  AiContextPreviewRequestSchema,
+  AiReindexNotesRequestSchema,
   ConversationIdParamsSchema,
   ListConversationsQuerySchema,
 } from "@lifeos/shared";
@@ -21,6 +23,18 @@ export function createAiRouter(
     aiRateLimiter,
     validateRequest({ body: AiChatRequestSchema }),
     controller.chat,
+  );
+  router.post(
+    "/context/preview",
+    aiRateLimiter,
+    validateRequest({ body: AiContextPreviewRequestSchema }),
+    controller.previewContext,
+  );
+  router.post(
+    "/notes/reindex",
+    aiRateLimiter,
+    validateRequest({ body: AiReindexNotesRequestSchema }),
+    controller.reindexNotes,
   );
   router.get(
     "/conversations",

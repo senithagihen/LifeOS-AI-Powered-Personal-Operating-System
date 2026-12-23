@@ -28,6 +28,15 @@ export interface AiGenerateResponse {
 export type AiStreamChunk =
   { type: "delta"; text: string } | { type: "done"; response: AiGenerateResponse };
 
+export interface AiEmbeddingProvider {
+  readonly providerName: string;
+  readonly embeddingModel: string;
+  readonly dimensions: number;
+  isConfigured(): boolean;
+  embedTexts(texts: string[], abortSignal?: AbortSignal): Promise<number[][]>;
+  embedQuery(text: string, abortSignal?: AbortSignal): Promise<number[]>;
+}
+
 export type AiProviderErrorCode =
   | "AI_NOT_CONFIGURED"
   | "AI_TIMEOUT"

@@ -233,6 +233,7 @@ model UserProfile {
   noteTags                NoteTag[]
   noteTagAssignments      NoteTagAssignment[]
   noteLinks               NoteLink[]
+  noteChunks              NoteChunk[]
   conversations           Conversation[]
   messages                Message[]
   agentRuns               AgentRun[]
@@ -504,10 +505,38 @@ model Note {
   user           UserProfile         @relation(fields: [userId], references: [id], onDelete: Cascade)
   tagAssignments NoteTagAssignment[]
   links          NoteLink[]
+  chunks         NoteChunk[]
 
   @@index([userId, deletedAt, isPinned, updatedAt(sort: Desc)])
   @@index([userId, folder])
   @@map("notes")
+}
+
+model NoteChunk {
+  id             String   @id @default(uuid()) @db.Uuid
+  userId         String   @map("user_id") @db.Uuid
+  noteId         String   @map("note_id") @db.Uuid
+  chunkIndex     Int      @map("chunk_index")
+  headingPath    String?  @map("heading_path") @db.VarChar(255)
+  content        String   @db.Text
+  tokenCount     Int      @map("token_count")
+  contentHash    String   @map("content_hash") @db.Char(64)
+  folder         String?  @db.VarChar(120)
+  tagSlugs       String[] @default([]) @map("tag_slugs")
+  isArchived     Boolean  @default(false) @map("is_archived")
+  embeddingModel String   @map("embedding_model") @db.VarChar(80)
+  embeddingDim   Int      @map("embedding_dim")
+  embedding      Float[]  @default([])
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  user UserProfile @relation(fields: [userId], references: [id], onDelete: Cascade)
+  note Note        @relation(fields: [noteId], references: [id], onDelete: Cascade)
+
+  @@unique([noteId, chunkIndex])
+  @@index([userId, isArchived, noteId])
+  @@index([userId, folder])
+  @@map("note_chunks")
 }
 
 model NoteTag {
@@ -573,10 +602,12 @@ model NoteLink {
 // ============================================================================
 
 model Conversation {
-  id            String    @id @default(uuid()) @db.Uuid
-  userId        String    @map("user_id") @db.Uuid
-  title         String    @default("New Conversation") @db.VarChar(200)
-  isArchived    Boolean   @default(false) @map("is_archived")
+  id               String    @id @default(uuid()) @db.Uuid
+  userId           String    @map("user_id") @db.Uuid
+  title            String    @default("New Conversation") @db.VarChar(200)
+  summary          String?   @db.Text
+  summaryUpdatedAt DateTime? @map("summary_updated_at") @db.Timestamptz(6)
+  isArchived       Boolean   @default(false) @map("is_archived")
   lastMessageAt DateTime? @map("last_message_at") @db.Timestamptz(6)
   deletedAt     DateTime? @map("deleted_at") @db.Timestamptz(6)
   createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)

@@ -17,6 +17,15 @@ export type ConversationIdParams = z.infer<typeof ConversationIdParamsSchema>;
 export const ListConversationsQuerySchema = PaginationQuerySchema;
 export type ListConversationsQuery = z.infer<typeof ListConversationsQuerySchema>;
 
+export const AiContextFiltersSchema = z.object({
+  noteFolder: z.string().trim().min(1).max(120).optional(),
+  noteTags: z.array(z.string().trim().min(1).max(64)).max(10).optional(),
+  includeArchivedNotes: z.boolean().default(false),
+  includeCompletedTasks: z.boolean().default(false),
+  maxContextTokens: z.number().int().min(400).max(8000).default(3200),
+});
+export type AiContextFilters = z.infer<typeof AiContextFiltersSchema>;
+
 export const AiChatRequestSchema = z.object({
   conversationId: UuidSchema.optional(),
   message: z.string().trim().min(1, "Message is required").max(8000),
@@ -24,6 +33,7 @@ export const AiChatRequestSchema = z.object({
   stream: z.boolean().default(false),
   temperature: z.number().min(0).max(2).optional(),
   maxOutputTokens: z.number().int().min(64).max(8192).optional(),
+  contextFilters: AiContextFiltersSchema.optional(),
 });
 export type AiChatRequest = z.infer<typeof AiChatRequestSchema>;
 
@@ -34,10 +44,24 @@ export const AiTokenUsageSchema = z.object({
 });
 export type AiTokenUsage = z.infer<typeof AiTokenUsageSchema>;
 
+export const AiContextTelemetrySchema = z.object({
+  estimatedContextTokens: z.number().int().min(0),
+  budgetTokens: z.number().int().min(0),
+  includedTasks: z.number().int().min(0),
+  includedEvents: z.number().int().min(0),
+  includedGoals: z.number().int().min(0),
+  includedHabits: z.number().int().min(0),
+  includedNoteChunks: z.number().int().min(0),
+  truncatedDomains: z.array(z.string()),
+  summarizedHistoryTurns: z.number().int().min(0),
+});
+export type AiContextTelemetry = z.infer<typeof AiContextTelemetrySchema>;
+
 export const AiConversationDtoSchema = z.object({
   id: UuidSchema,
   userId: UuidSchema,
   title: z.string(),
+  summary: z.string().nullable().optional(),
   isArchived: z.boolean(),
   lastMessageAt: IsoDateTimeSchema.nullable(),
   createdAt: IsoDateTimeSchema,
@@ -62,6 +86,38 @@ export const AiChatResponseDtoSchema = z.object({
   model: z.string(),
   content: z.string(),
   usage: AiTokenUsageSchema,
+  contextTelemetry: AiContextTelemetrySchema.optional(),
   createdAt: IsoDateTimeSchema,
 });
 export type AiChatResponseDto = z.infer<typeof AiChatResponseDtoSchema>;
+
+export const AiContextPreviewRequestSchema = z.object({
+  query: z.string().trim().min(1).max(2000),
+  filters: AiContextFiltersSchema.optional(),
+});
+export type AiContextPreviewRequest = z.infer<typeof AiContextPreviewRequestSchema>;
+
+export const AiContextPreviewDtoSchema = z.object({
+  telemetry: AiContextTelemetrySchema,
+  retrievedNotes: z.array(
+    z.object({
+      noteId: UuidSchema,
+      title: z.string(),
+      chunkIndex: z.number().int(),
+      headingPath: z.string().nullable(),
+      score: z.number(),
+    }),
+  ),
+});
+export type AiContextPreviewDto = z.infer<typeof AiContextPreviewDtoSchema>;
+
+export const AiReindexNotesRequestSchema = z.object({
+  noteIds: z.array(UuidSchema).max(50).optional(),
+});
+export type AiReindexNotesRequest = z.infer<typeof AiReindexNotesRequestSchema>;
+
+export const AiReindexNotesDtoSchema = z.object({
+  indexedNotes: z.number().int().min(0),
+  totalChunks: z.number().int().min(0),
+});
+export type AiReindexNotesDto = z.infer<typeof AiReindexNotesDtoSchema>;

@@ -12,11 +12,55 @@ import type { AuthenticatedUserContext } from "../../types/auth.types.js";
 import { NotFoundError } from "../../utils/errors.js";
 import type { NoteListResult, NoteRepositoryPort } from "./notes.repository.js";
 
+export interface NoteRagIndexerPort {
+  indexNote(note: {
+    id: string;
+    userId: string;
+    title: string;
+    contentMarkdown: string;
+    folder: string | null;
+    tagSlugs: string[];
+    isArchived: boolean;
+  }): Promise<number>;
+  removeNoteIndex(userId: string, noteId: string): Promise<void>;
+}
+
 export class NotesService {
-  constructor(private readonly noteRepo: NoteRepositoryPort) {}
+  constructor(
+    private readonly noteRepo: NoteRepositoryPort,
+    private readonly ragIndexer?: NoteRagIndexerPort,
+  ) {}
+
+  private async safeIndexNote(note: NoteDto): Promise<void> {
+    if (!this.ragIndexer) return;
+    try {
+      await this.ragIndexer.indexNote({
+        id: note.id,
+        userId: note.userId,
+        title: note.title,
+        contentMarkdown: note.contentMarkdown,
+        folder: note.folder,
+        tagSlugs: note.tags.map((t) => t.slug),
+        isArchived: note.isArchived,
+      });
+    } catch {
+      // Non-blocking: core Note CRUD continues cleanly even if embeddings are unavailable
+    }
+  }
+
+  private async safeRemoveNoteIndex(userId: string, noteId: string): Promise<void> {
+    if (!this.ragIndexer) return;
+    try {
+      await this.ragIndexer.removeNoteIndex(userId, noteId);
+    } catch {
+      // Non-blocking
+    }
+  }
 
   async createNote(actor: AuthenticatedUserContext, input: CreateNoteInput): Promise<NoteDto> {
-    return this.noteRepo.create(actor.userId, input);
+    const created = await this.noteRepo.create(actor.userId, input);
+    await this.safeIndexNote(created);
+    return created;
   }
 
   async listNotes(actor: AuthenticatedUserContext, query: ListNotesQuery): Promise<NoteListResult> {
@@ -37,7 +81,9 @@ export class NotesService {
     input: UpdateNoteInput,
   ): Promise<NoteDto> {
     await this.getNoteById(actor, noteId);
-    return this.noteRepo.update(noteId, actor.userId, input);
+    const updated = await this.noteRepo.update(noteId, actor.userId, input);
+    await this.safeIndexNote(updated);
+    return updated;
   }
 
   async deleteNote(
@@ -54,6 +100,7 @@ export class NotesService {
     } else {
       await this.noteRepo.softDelete(noteId);
     }
+    await this.safeRemoveNoteIndex(actor.userId, noteId);
   }
 
   async restoreNote(actor: AuthenticatedUserContext, noteId: string): Promise<NoteDto> {
@@ -61,7 +108,9 @@ export class NotesService {
     if (!existing) {
       throw new NotFoundError("Note not found");
     }
-    return this.noteRepo.restore(noteId);
+    const restored = await this.noteRepo.restore(noteId);
+    await this.safeIndexNote(restored);
+    return restored;
   }
 
   async listTags(actor: AuthenticatedUserContext): Promise<NoteTagDto[]> {

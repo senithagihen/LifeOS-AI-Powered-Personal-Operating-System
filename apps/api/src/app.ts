@@ -1,4 +1,9 @@
-import { createGeminiAiProvider, type AiTextProvider } from "@lifeos/ai";
+import {
+  createGeminiAiProvider,
+  createGeminiEmbeddingProvider,
+  type AiEmbeddingProvider,
+  type AiTextProvider,
+} from "@lifeos/ai";
 import { API_V1_PREFIX } from "@lifeos/shared";
 import express, { type Express } from "express";
 import type { Logger } from "pino";
@@ -22,6 +27,14 @@ import { AiController } from "./modules/ai/ai.controller.js";
 import { registerAiOpenApi } from "./modules/ai/ai.openapi.js";
 import { AiRepository, type AiRepositoryPort } from "./modules/ai/ai.repository.js";
 import { AiService } from "./modules/ai/ai.service.js";
+import {
+  ContextRetrieverRepository,
+  type ContextRetrieverRepositoryPort,
+} from "./modules/ai/context/context-retriever.repository.js";
+import { ContextRetrieverService } from "./modules/ai/context/context-retriever.service.js";
+import { NoteRagRepository } from "./modules/ai/rag/note-rag.repository.js";
+import { NoteRagService } from "./modules/ai/rag/note-rag.service.js";
+import type { KnowledgeVectorStorePort } from "./modules/ai/rag/vector-store.port.js";
 import { AnalyticsController } from "./modules/analytics/analytics.controller.js";
 import { registerAnalyticsOpenApi } from "./modules/analytics/analytics.openapi.js";
 import {
@@ -94,6 +107,9 @@ export interface CreateAppDeps {
   analyticsRepository?: AnalyticsRepositoryPort;
   aiRepository?: AiRepositoryPort;
   aiProvider?: AiTextProvider;
+  aiEmbeddingProvider?: AiEmbeddingProvider;
+  knowledgeVectorStore?: KnowledgeVectorStorePort;
+  contextRetrieverRepository?: ContextRetrieverRepositoryPort;
   resolveClerkAuth?: ClerkAuthResolver;
 }
 
@@ -113,7 +129,9 @@ export function createApp(deps: CreateAppDeps = {}): Express {
     !deps.noteRepository ||
     !deps.notificationRepository ||
     !deps.analyticsRepository ||
-    !deps.aiRepository;
+    !deps.aiRepository ||
+    !deps.knowledgeVectorStore ||
+    !deps.contextRetrieverRepository;
   const prisma = needsPrisma ? getPrismaClient() : undefined;
 
   const userProfileRepo = deps.userProfileRepository ?? new UserProfileRepository(prisma!);
@@ -127,6 +145,8 @@ export function createApp(deps: CreateAppDeps = {}): Express {
   const notificationRepo = deps.notificationRepository ?? new NotificationRepository(prisma!);
   const analyticsRepo = deps.analyticsRepository ?? new AnalyticsRepository(prisma!);
   const aiRepo = deps.aiRepository ?? new AiRepository(prisma!);
+  const vectorStore = deps.knowledgeVectorStore ?? new NoteRagRepository(prisma!);
+  const contextRepo = deps.contextRetrieverRepository ?? new ContextRetrieverRepository(prisma!);
   const aiProvider =
     deps.aiProvider ??
     createGeminiAiProvider({
@@ -136,6 +156,14 @@ export function createApp(deps: CreateAppDeps = {}): Express {
       timeoutMs: env.geminiTimeoutMs,
       maxRetries: env.geminiMaxRetries,
     });
+  const embeddingProvider =
+    deps.aiEmbeddingProvider ??
+    createGeminiEmbeddingProvider({
+      apiKey: env.geminiApiKey,
+      timeoutMs: env.geminiTimeoutMs,
+    });
+  const noteRagService = new NoteRagService(vectorStore, embeddingProvider, logger);
+  const contextRetrieverService = new ContextRetrieverService(contextRepo, noteRagService);
 
   const healthService = new HealthService(checkDatabase);
   const authContextService = new AuthContextService(userProfileRepo);
@@ -145,10 +173,16 @@ export function createApp(deps: CreateAppDeps = {}): Express {
   const goalsService = new GoalsService(goalRepo);
   const habitsService = new HabitsService(habitRepo);
   const calendarService = new CalendarService(calendarRepo);
-  const notesService = new NotesService(noteRepo);
+  const notesService = new NotesService(noteRepo, noteRagService);
   const notificationsService = new NotificationsService(notificationRepo);
   const analyticsService = new AnalyticsService(analyticsRepo);
-  const aiService = new AiService(aiRepo, aiProvider, logger);
+  const aiService = new AiService(
+    aiRepo,
+    aiProvider,
+    logger,
+    contextRetrieverService,
+    noteRagService,
+  );
 
   const healthController = new HealthController(healthService);
   const authController = new AuthController();

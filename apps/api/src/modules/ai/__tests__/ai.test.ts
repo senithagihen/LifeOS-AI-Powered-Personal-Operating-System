@@ -15,6 +15,8 @@ import { parseEnv } from "../../../config/env.js";
 import type { UserProfileRepositoryPort } from "../../../repositories/user-profile.repository.js";
 import type { AuthenticatedUserContext } from "../../../types/auth.types.js";
 import type { AiRepositoryPort } from "../ai.repository.js";
+import type { ContextRetrieverRepositoryPort } from "../context/context-retriever.repository.js";
+import type { KnowledgeVectorStorePort } from "../rag/vector-store.port.js";
 
 const USER_A: AuthenticatedUserContext = {
   userId: "11111111-1111-4111-8111-111111111111",
@@ -71,6 +73,12 @@ function createInMemoryAiRepo(): AiRepositoryPort & { runs: StoredRun[] } {
       const found = conversations.get(conversationId);
       if (!found || found.userId !== userId) return null;
       return found;
+    },
+    async updateConversationSummary(userId, conversationId, summary) {
+      const found = conversations.get(conversationId);
+      if (found && found.userId === userId) {
+        found.summary = summary;
+      }
     },
     async listConversations(userId, page, limit) {
       const owned = [...conversations.values()].filter((c) => c.userId === userId);
@@ -210,6 +218,72 @@ function setupTestApp(options?: {
     AI_RATE_LIMIT_MAX_REQUESTS: String(options?.aiRateLimitMaxRequests ?? 50),
   });
 
+  const contextRetrieverRepository: ContextRetrieverRepositoryPort = {
+    async fetchDomainCandidates(userId, timezone) {
+      return {
+        profile: {
+          userId,
+          displayName: userId === USER_B.userId ? USER_B.displayName : USER_A.displayName,
+          timezone,
+          workHoursStart: "09:00",
+          workHoursEnd: "17:30",
+          focusAreas: ["Work", "Health"],
+          localDate: "2026-12-23",
+        },
+        tasks: [
+          {
+            id: "task-arch-1",
+            title: "Prepare Q1 Architecture",
+            status: "TODO",
+            priority: "HIGH",
+            dueAt: "2026-12-23T15:00:00.000Z",
+            estimatedMinutes: 60,
+            projectTitle: "LifeOS",
+            tags: ["architecture"],
+            isOverdue: false,
+            isDueToday: true,
+          },
+        ],
+        goals: [
+          {
+            id: "goal-1",
+            title: "Ship LifeOS v1",
+            category: "Work",
+            timeframe: "QUARTERLY",
+            confidence: "ON_TRACK",
+            progressPercentage: 70,
+            targetDate: "2026-12-31",
+          },
+        ],
+        habits: [
+          {
+            id: "habit-1",
+            title: "Deep work block",
+            preferredWindow: "MORNING",
+            completedToday: false,
+            currentStreak: 5,
+            completionRate30d: 85,
+          },
+        ],
+        calendarEvents: [],
+      };
+    },
+  };
+
+  const knowledgeVectorStore: KnowledgeVectorStorePort = {
+    async replaceNoteChunks() {},
+    async deleteNoteChunks() {},
+    async findNoteChunkHashes() {
+      return [];
+    },
+    async findCandidateChunks() {
+      return [];
+    },
+    async fetchUserNotesForIndexing() {
+      return [];
+    },
+  };
+
   const app = createApp({
     env,
     logger,
@@ -217,6 +291,8 @@ function setupTestApp(options?: {
     userProfileRepository: authRepo,
     aiRepository: aiRepo,
     aiProvider,
+    contextRetrieverRepository,
+    knowledgeVectorStore,
     resolveClerkAuth: (req) => {
       const header = req.header("x-test-clerk-user");
       if (!header) return null;

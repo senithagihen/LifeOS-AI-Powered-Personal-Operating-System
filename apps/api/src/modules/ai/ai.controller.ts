@@ -1,4 +1,10 @@
-import type { AiChatRequest, ConversationIdParams, ListConversationsQuery } from "@lifeos/shared";
+import type {
+  AiChatRequest,
+  AiContextPreviewRequest,
+  AiReindexNotesRequest,
+  ConversationIdParams,
+  ListConversationsQuery,
+} from "@lifeos/shared";
 import type { NextFunction, Request, Response } from "express";
 import { sendSuccess } from "../../utils/api-response.js";
 import { getAuthenticatedContext } from "../../utils/authorization.js";
@@ -74,6 +80,28 @@ export class AiController {
           res.end();
         }
       }
+    } catch (error) {
+      next(error);
+    }
+  };
+
+  previewContext = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const actor = getAuthenticatedContext(req);
+      const body = getValidatedBody<AiContextPreviewRequest>(req);
+      const preview = await this.aiService.previewContext(actor, body);
+      sendSuccess(res, req, preview, 200);
+    } catch (error) {
+      next(error);
+    }
+  };
+
+  reindexNotes = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const actor = getAuthenticatedContext(req);
+      const body = getValidatedBody<AiReindexNotesRequest>(req);
+      const result = await this.aiService.reindexNotes(actor, body.noteIds);
+      sendSuccess(res, req, result, 200);
     } catch (error) {
       next(error);
     }
